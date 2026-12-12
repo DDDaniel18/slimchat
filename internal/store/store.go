@@ -122,16 +122,19 @@ func (s *Store) ListChats(limit int) ([]model.Chat, error) {
 	return out, rows.Err()
 }
 
-// MessagesBefore returns up to limit messages older than beforeTS (0 = latest),
-// oldest first.
-func (s *Store) MessagesBefore(chatJID string, beforeTS int64, limit int) ([]model.Message, error) {
+// MessagesBefore returns up to limit messages older than the message
+// (beforeTS, beforeID), oldest first. beforeTS 0 means the latest page. The ID
+// breaks ties between messages sent in the same second.
+func (s *Store) MessagesBefore(chatJID string, beforeTS int64, beforeID string, limit int) ([]model.Message, error) {
 	if beforeTS == 0 {
 		beforeTS = 1<<63 - 1
 	}
 	rows, err := s.db.Query(`SELECT chat_jid, id, sender_jid, sender_name, from_me, ts, kind, text,
 			quoted_id, forwarded, edited, revoked, status, extra
-		FROM messages WHERE chat_jid = ? AND ts < ? ORDER BY ts DESC, rowid DESC LIMIT ?`,
-		chatJID, beforeTS, limit)
+		FROM messages WHERE chat_jid = ? AND (ts < ? OR (ts = ? AND rowid < COALESCE(
+			(SELECT rowid FROM messages WHERE chat_jid = ? AND id = ?), -1)))
+		ORDER BY ts DESC, rowid DESC LIMIT ?`,
+		chatJID, beforeTS, beforeTS, chatJID, beforeID, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -161,4 +164,39 @@ func (s *Store) SetStatus(chatJID, id string, status int) error {
 func (s *Store) MarkChatRead(jid string) error {
 	_, err := s.db.Exec(`UPDATE chats SET unread = 0 WHERE jid = ?`, jid)
 	return err
+}
+
+// Chat returns one chat; sql.ErrNoRows if it does not exist.
+func (s *Store) Chat(jid string) (model.Chat, error) {
+	var c model.Chat
+	err := s.db.QueryRow(`SELECT jid, name, last_ts, last_preview, unread, pinned, muted, archived, is_group
+		FROM chats WHERE jid = ?`, jid).Scan(&c.JID, &c.Name, &c.LastTS, &c.LastPreview, &c.Unread,
+		&c.Pinned, &c.Muted, &c.Archived, &c.IsGroup)
+	return c, err
+}
+
+// SetChatMeta sets the display name (an empty name keeps the old one) and the
+// group flag, creating the chat if it is missing.
+func (s *Store) SetChatMeta(jid, name string, isGroup bool) error {
+	_, err := s.db.Exec(`INSERT INTO chats (jid, name, is_group) VALUES (?,?,?)
+		ON CONFLICT (jid) DO UPDATE SET
+			name = CASE WHEN excluded.name <> '' THEN excluded.name ELSE chats.name END,
+			is_group = excluded.is_group`, jid, name, isGroup)
+	return err
+}
+
+func (s *Store) SetUnread(jid string, n int) error {
+	_, err := s.db.Exec(`UPDATE chats SET unread = ? WHERE jid = ?`, n, jid)
+	return err
+}
+
+// Message returns one message; sql.ErrNoRows if it does not exist.
+func (s *Store) Message(chatJID, id string) (model.Message, error) {
+	var m model.Message
+	err := s.db.QueryRow(`SELECT chat_jid, id, sender_jid, sender_name, from_me, ts, kind, text,
+			quoted_id, forwarded, edited, revoked, status, extra
+		FROM messages WHERE chat_jid = ? AND id = ?`, chatJID, id).Scan(&m.ChatJID, &m.ID, &m.SenderJID,
+		&m.SenderName, &m.FromMe, &m.TS, &m.Kind, &m.Text, &m.QuotedID, &m.Forwarded, &m.Edited,
+		&m.Revoked, &m.Status, &m.Extra)
+	return m, err
 }

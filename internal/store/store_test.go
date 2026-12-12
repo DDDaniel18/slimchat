@@ -45,7 +45,7 @@ func TestStatusNeverLowers(t *testing.T) {
 	m := msg("c", "1", 10)
 	m.Status = 1
 	s.UpsertMessage(m)
-	got, _ := s.MessagesBefore("c", 0, 10)
+	got, _ := s.MessagesBefore("c", 0, "", 10)
 	if len(got) != 1 || got[0].Status != 3 {
 		t.Fatalf("status=%v want 3", got)
 	}
@@ -90,11 +90,11 @@ func TestMessagesBeforePaging(t *testing.T) {
 	for i := int64(1); i <= 120; i++ {
 		s.UpsertMessage(msg("c", string(rune('a'+i%26))+string(rune(i)), i))
 	}
-	page, _ := s.MessagesBefore("c", 0, 50)
+	page, _ := s.MessagesBefore("c", 0, "", 50)
 	if len(page) != 50 || page[0].TS != 71 || page[49].TS != 120 {
 		t.Fatalf("latest page: len=%d first=%d last=%d", len(page), page[0].TS, page[len(page)-1].TS)
 	}
-	page, _ = s.MessagesBefore("c", 71, 50)
+	page, _ = s.MessagesBefore("c", 71, "", 50)
 	if len(page) != 50 || page[0].TS != 21 || page[49].TS != 70 {
 		t.Fatalf("older page: len=%d first=%d last=%d", len(page), page[0].TS, page[len(page)-1].TS)
 	}
@@ -105,8 +105,51 @@ func TestHebrewRoundTrip(t *testing.T) {
 	m := msg("c", "1", 1)
 	m.Text = "היי, mixed עברית 123"
 	s.UpsertMessage(m)
-	got, _ := s.MessagesBefore("c", 0, 1)
+	got, _ := s.MessagesBefore("c", 0, "", 1)
 	if got[0].Text != m.Text {
 		t.Fatalf("got %q", got[0].Text)
+	}
+}
+
+func TestChatMetaAndUnread(t *testing.T) {
+	s := open(t)
+	s.BumpChat("g", 10, "hi", true)
+	s.SetChatMeta("g", "Family", true)
+	s.SetUnread("g", 7)
+	c, err := s.Chat("g")
+	if err != nil || c.Name != "Family" || !c.IsGroup || c.Unread != 7 || c.LastPreview != "hi" {
+		t.Fatalf("chat=%+v err=%v", c, err)
+	}
+	s.SetChatMeta("g", "", true) // empty name never wipes a known one
+	if c, _ = s.Chat("g"); c.Name != "Family" {
+		t.Fatalf("name wiped: %+v", c)
+	}
+	if _, err := s.Chat("missing"); err == nil {
+		t.Fatal("want error for missing chat")
+	}
+}
+
+func TestMessageLookup(t *testing.T) {
+	s := open(t)
+	s.UpsertMessage(msg("c", "1", 10))
+	m, err := s.Message("c", "1")
+	if err != nil || m.ID != "1" || m.SenderJID != "s@x" {
+		t.Fatalf("m=%+v err=%v", m, err)
+	}
+	if _, err := s.Message("c", "nope"); err == nil {
+		t.Fatal("want error for missing message")
+	}
+}
+
+func TestPagingSameSecondBoundary(t *testing.T) {
+	s := open(t)
+	for _, id := range []string{"a", "b", "c", "d"} {
+		s.UpsertMessage(msg("c", id, 100)) // all in the same second
+	}
+	first, _ := s.MessagesBefore("c", 0, "", 2)
+	oldest := first[0]
+	rest, _ := s.MessagesBefore("c", oldest.TS, oldest.ID, 10)
+	if len(first)+len(rest) != 4 {
+		t.Fatalf("first=%v rest=%v", first, rest)
 	}
 }
