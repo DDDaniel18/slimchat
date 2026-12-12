@@ -19,7 +19,7 @@ import (
 	"slimchat/internal/store"
 )
 
-//go:embed ui
+//go:embed ui/*.html ui/*.css ui/*.js ui/lib
 var uiFiles embed.FS
 
 var started = time.Now()
@@ -27,6 +27,7 @@ var started = time.Now()
 func main() {
 	measure := flag.String("measure", "", "write ms from launch to UI ready into this file, then keep running")
 	cycles := flag.Int("cycles", 0, "dev: show/hide the window this many times, then stay hidden")
+	demo := flag.Bool("demo", false, "dev: sample chats in a throwaway database, no WhatsApp connection")
 	flag.Parse()
 
 	// One instance only: two would fight over the same WhatsApp session.
@@ -43,7 +44,13 @@ func main() {
 		log.SetOutput(f)
 	}
 
-	st, err := store.Open(filepath.Join(dir, "slimchat.db"))
+	var st *store.Store
+	var err error
+	if *demo {
+		st, err = openDemo()
+	} else {
+		st, err = store.Open(filepath.Join(dir, "slimchat.db"))
+	}
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -57,9 +64,21 @@ func main() {
 	binds := map[string]any{} // filled below; bound when the window is created
 	sh := shell.New(base+"index.html", binds)
 	sink := bridge.NewUISink(sh)
-	eng, err := engine.New(st, sink)
-	if err != nil {
-		log.Fatal(err)
+	var eng bridge.Engine
+	if *demo {
+		eng = &demoEngine{st: st, sink: sink}
+		sink.Emit("conn", map[string]string{"state": "online"})
+	} else {
+		real, err := engine.New(st, sink)
+		if err != nil {
+			log.Fatal(err)
+		}
+		eng = real
+		go func() {
+			if err := real.Start(context.Background()); err != nil {
+				log.Printf("engine start: %v", err)
+			}
+		}()
 	}
 	api := bridge.NewAPI(eng, st, sink)
 	for k, v := range api.Binds() {
@@ -71,12 +90,6 @@ func main() {
 			_ = os.WriteFile(*measure, []byte(fmt.Sprint(ms)), 0o644)
 		}
 	}
-
-	go func() {
-		if err := eng.Start(context.Background()); err != nil {
-			log.Printf("engine start: %v", err)
-		}
-	}()
 
 	if *cycles > 0 {
 		// Dev check for the memory gate: show/hide repeatedly, end hidden.

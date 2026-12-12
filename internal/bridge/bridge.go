@@ -4,11 +4,14 @@ package bridge
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"strings"
 	"sync"
 	"time"
+
+	qrcode "github.com/skip2/go-qrcode"
 
 	"slimchat/internal/model"
 	"slimchat/internal/store"
@@ -28,10 +31,11 @@ type Evaler interface{ Eval(js string) }
 // UISink implements engine.Sink. It forwards events to the page and keeps the
 // latest QR code and connection state for a page rebuilt after hiding.
 type UISink struct {
-	ev   Evaler
-	mu   sync.Mutex
-	qr   string
-	conn string
+	ev    Evaler
+	mu    sync.Mutex
+	qr    string
+	qrImg string // PNG data URL of qr
+	conn  string
 }
 
 func NewUISink(ev Evaler) *UISink { return &UISink{ev: ev, conn: "connecting"} }
@@ -41,14 +45,20 @@ func (s *UISink) Emit(name string, payload any) {
 	switch name {
 	case "qr":
 		if p, ok := payload.(map[string]string); ok {
-			s.qr = p["code"]
+			s.qr, s.qrImg = p["code"], ""
+			if s.qr != "" {
+				if png, err := qrcode.Encode(s.qr, qrcode.Medium, 264); err == nil {
+					s.qrImg = "data:image/png;base64," + base64.StdEncoding.EncodeToString(png)
+				}
+			}
+			payload = map[string]string{"code": s.qr, "img": s.qrImg}
 		}
 	case "conn":
 		if p, ok := payload.(map[string]string); ok {
 			s.conn = p["state"]
 		}
 	case "paired", "loggedOut":
-		s.qr = ""
+		s.qr, s.qrImg = "", ""
 	}
 	s.mu.Unlock()
 
@@ -108,7 +118,7 @@ func (a *API) Pair() error {
 func (a *API) State() (map[string]any, error) {
 	a.sink.mu.Lock()
 	defer a.sink.mu.Unlock()
-	return map[string]any{"conn": a.sink.conn, "paired": a.eng.Paired(), "qr": a.sink.qr}, nil
+	return map[string]any{"conn": a.sink.conn, "paired": a.eng.Paired(), "qr": a.sink.qr, "qrImg": a.sink.qrImg}, nil
 }
 
 // Binds returns the functions exposed to JS.

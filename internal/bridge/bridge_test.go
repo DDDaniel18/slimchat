@@ -68,8 +68,8 @@ func (f *fakeEngine) SendText(ctx context.Context, chat, text, quotedID string) 
 	return model.Message{Text: text}, nil
 }
 func (f *fakeEngine) MarkRead(ctx context.Context, chat string) error { f.read++; return nil }
-func (f *fakeEngine) Pair(ctx context.Context) error                 { return nil }
-func (f *fakeEngine) Paired() bool                                   { return true }
+func (f *fakeEngine) Pair(ctx context.Context) error                  { return nil }
+func (f *fakeEngine) Paired() bool                                    { return true }
 
 func newAPI(t *testing.T) (*API, *fakeEngine, *UISink) {
 	st, err := store.Open(t.TempDir() + "/t.db")
@@ -109,5 +109,18 @@ func TestBindsNamesAll(t *testing.T) {
 		if b[n] == nil {
 			t.Errorf("missing bind %s", n)
 		}
+	}
+}
+
+func TestQREventCarriesImage(t *testing.T) {
+	ev := &fakeEval{}
+	s := NewUISink(ev)
+	s.Emit("qr", map[string]string{"code": "2@abc,def"})
+	if !strings.Contains(ev.js[0], `"img":"data:image/png;base64,`) {
+		t.Fatalf("no image: %.120s", ev.js[0])
+	}
+	s.Emit("qr", map[string]string{"code": ""}) // expired: no image
+	if strings.Contains(ev.js[1], "data:image") {
+		t.Fatalf("expired qr has image: %.120s", ev.js[1])
 	}
 }

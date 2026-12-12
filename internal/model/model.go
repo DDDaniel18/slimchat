@@ -27,7 +27,7 @@ type Message struct {
 	SenderJID  string `json:"sender"`
 	SenderName string `json:"senderName"`
 	FromMe     bool   `json:"fromMe"`
-	TS         int64  `json:"ts"` // unix seconds
+	TS         int64  `json:"ts"`   // unix seconds
 	Kind       string `json:"kind"` // "text", "unsupported" (M1); M2/M3 add more
 	Text       string `json:"text"` // body, or a placeholder like "[sticker]"
 	QuotedID   string `json:"quotedId"`
