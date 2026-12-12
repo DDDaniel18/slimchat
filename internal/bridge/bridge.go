@@ -1,0 +1,124 @@
+// Package bridge connects the engine and store to the WebView: Go methods
+// bound into JS as api_*, and engine events pushed into the page.
+package bridge
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"sync"
+	"time"
+
+	"slimchat/internal/model"
+	"slimchat/internal/store"
+)
+
+// Engine is the part of engine.Engine the UI drives.
+type Engine interface {
+	SendText(ctx context.Context, chat, text, quotedID string) (model.Message, error)
+	MarkRead(ctx context.Context, chat string) error
+	Pair(ctx context.Context) error
+	Paired() bool
+}
+
+// Evaler runs JS in the page (shell.Shell); it does nothing while hidden.
+type Evaler interface{ Eval(js string) }
+
+// UISink implements engine.Sink. It forwards events to the page and keeps the
+// latest QR code and connection state for a page rebuilt after hiding.
+type UISink struct {
+	ev   Evaler
+	mu   sync.Mutex
+	qr   string
+	conn string
+}
+
+func NewUISink(ev Evaler) *UISink { return &UISink{ev: ev, conn: "connecting"} }
+
+func (s *UISink) Emit(name string, payload any) {
+	s.mu.Lock()
+	switch name {
+	case "qr":
+		if p, ok := payload.(map[string]string); ok {
+			s.qr = p["code"]
+		}
+	case "conn":
+		if p, ok := payload.(map[string]string); ok {
+			s.conn = p["state"]
+		}
+	case "paired", "loggedOut":
+		s.qr = ""
+	}
+	s.mu.Unlock()
+
+	// encoding/json escapes <, >, & and U+2028/2029, so the result is safe
+	// inside a JS expression.
+	n, _ := json.Marshal(name)
+	p, err := json.Marshal(payload)
+	if err != nil {
+		return
+	}
+	s.ev.Eval("window.slim&&window.slim.emit(" + string(n) + "," + string(p) + ")")
+}
+
+type API struct {
+	eng  Engine
+	st   *store.Store
+	sink *UISink
+}
+
+func NewAPI(eng Engine, st *store.Store, sink *UISink) *API {
+	return &API{eng: eng, st: st, sink: sink}
+}
+
+const pageSize = 50
+
+func ctx() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), 30*time.Second)
+}
+
+func (a *API) ListChats() ([]model.Chat, error) { return a.st.ListChats(500) }
+
+// LoadMessages returns the page of messages before (beforeTS, beforeID);
+// beforeTS 0 means the latest page.
+func (a *API) LoadMessages(chat string, beforeTS int64, beforeID string) ([]model.Message, error) {
+	return a.st.MessagesBefore(chat, beforeTS, beforeID, pageSize)
+}
+
+func (a *API) SendText(chat, text, quotedID string) (model.Message, error) {
+	if strings.TrimSpace(text) == "" {
+		return model.Message{}, errors.New("empty message")
+	}
+	c, cancel := ctx()
+	defer cancel()
+	return a.eng.SendText(c, chat, text, quotedID)
+}
+
+func (a *API) MarkRead(chat string) error {
+	c, cancel := ctx()
+	defer cancel()
+	return a.eng.MarkRead(c, chat)
+}
+
+func (a *API) Pair() error {
+	return a.eng.Pair(context.Background())
+}
+
+func (a *API) State() (map[string]any, error) {
+	a.sink.mu.Lock()
+	defer a.sink.mu.Unlock()
+	return map[string]any{"conn": a.sink.conn, "paired": a.eng.Paired(), "qr": a.sink.qr}, nil
+}
+
+// Binds returns the functions exposed to JS.
+func (a *API) Binds() map[string]any {
+	return map[string]any{
+		"api_ListChats":    a.ListChats,
+		"api_LoadMessages": a.LoadMessages,
+		"api_SendText":     a.SendText,
+		"api_MarkRead":     a.MarkRead,
+		"api_State":        a.State,
+		"api_Pair":         a.Pair,
+	}
+}

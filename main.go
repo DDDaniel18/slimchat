@@ -1,17 +1,22 @@
 package main
 
 import (
+	"context"
 	"embed"
 	"flag"
 	"fmt"
 	"io/fs"
 	"log"
-	"net"
-	"net/http"
 	"os"
+	"path/filepath"
 	"time"
 
+	"golang.org/x/sys/windows"
+
+	"slimchat/internal/bridge"
+	"slimchat/internal/engine"
 	"slimchat/internal/shell"
+	"slimchat/internal/store"
 )
 
 //go:embed ui
@@ -24,23 +29,55 @@ func main() {
 	cycles := flag.Int("cycles", 0, "dev: show/hide the window this many times, then stay hidden")
 	flag.Parse()
 
-	sub, _ := fs.Sub(uiFiles, "ui")
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	// One instance only: two would fight over the same WhatsApp session.
+	name, _ := windows.UTF16PtrFromString("Local\\SlimChat-single-instance")
+	if _, err := windows.CreateMutex(nil, false, name); err == windows.ERROR_ALREADY_EXISTS {
+		return
+	}
+
+	dir := filepath.Join(os.Getenv("LOCALAPPDATA"), "SlimChat")
+	if err := os.MkdirAll(filepath.Join(dir, "media"), 0o755); err != nil {
+		log.Fatal(err)
+	}
+	if f, err := os.OpenFile(filepath.Join(dir, "slimchat.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644); err == nil {
+		log.SetOutput(f)
+	}
+
+	st, err := store.Open(filepath.Join(dir, "slimchat.db"))
 	if err != nil {
 		log.Fatal(err)
 	}
-	go http.Serve(ln, http.FileServer(http.FS(sub)))
-	url := "http://" + ln.Addr().String() + "/index.html"
 
-	binds := map[string]any{
-		"ready": func() {
-			if *measure != "" {
-				ms := time.Since(started).Milliseconds()
-				_ = os.WriteFile(*measure, []byte(fmt.Sprint(ms)), 0o644)
-			}
-		},
+	sub, _ := fs.Sub(uiFiles, "ui")
+	base, err := bridge.NewServer(sub)
+	if err != nil {
+		log.Fatal(err)
 	}
-	sh := shell.New(url, binds)
+
+	binds := map[string]any{} // filled below; bound when the window is created
+	sh := shell.New(base+"index.html", binds)
+	sink := bridge.NewUISink(sh)
+	eng, err := engine.New(st, sink)
+	if err != nil {
+		log.Fatal(err)
+	}
+	api := bridge.NewAPI(eng, st, sink)
+	for k, v := range api.Binds() {
+		binds[k] = v
+	}
+	binds["ready"] = func() {
+		if *measure != "" {
+			ms := time.Since(started).Milliseconds()
+			_ = os.WriteFile(*measure, []byte(fmt.Sprint(ms)), 0o644)
+		}
+	}
+
+	go func() {
+		if err := eng.Start(context.Background()); err != nil {
+			log.Printf("engine start: %v", err)
+		}
+	}()
+
 	if *cycles > 0 {
 		// Dev check for the memory gate: show/hide repeatedly, end hidden.
 		go func() {
