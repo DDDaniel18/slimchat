@@ -203,3 +203,16 @@ func TestConcurrentWriteTransactions(t *testing.T) {
 		t.Fatalf("other write: %v", err)
 	}
 }
+
+func TestSetArchived(t *testing.T) {
+	s := open(t)
+	s.BumpChat("c", 1, "x", false)
+	s.SetArchived("c", true)
+	if c, _ := s.Chat("c"); !c.Archived {
+		t.Fatal("not archived")
+	}
+	s.SetArchived("missing", true) // unknown chat: no row created
+	if _, err := s.Chat("missing"); err == nil {
+		t.Fatal("created a chat")
+	}
+}

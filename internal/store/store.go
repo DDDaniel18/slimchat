@@ -216,3 +216,9 @@ func (s *Store) FailPending() (int64, error) {
 	}
 	return res.RowsAffected()
 }
+
+// SetArchived sets a chat's archived flag (from the phone); unknown chats are ignored.
+func (s *Store) SetArchived(jid string, archived bool) error {
+	_, err := s.db.Exec(`UPDATE chats SET archived = ? WHERE jid = ?`, archived, jid)
+	return err
+}

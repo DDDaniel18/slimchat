@@ -37,10 +37,19 @@ func (d *demoEngine) SendText(_ context.Context, chat, text, quoted string) (mod
 		d.sink.Emit("chat", c)
 	}
 	d.sink.Emit("msg", m)
-	go func() { // pretend the other side reads it
-		time.Sleep(1500 * time.Millisecond)
+	go func() { // pretend the other side reads it and answers with a long reply
+		time.Sleep(700 * time.Millisecond)
 		d.st.SetStatus(chat, m.ID, model.StatusRead)
 		d.sink.Emit("status", map[string]any{"chat": chat, "id": m.ID, "status": model.StatusRead})
+		r := model.Message{ID: fmt.Sprint("r", time.Now().UnixNano()), ChatJID: chat, SenderJID: chat,
+			TS: time.Now().Unix(), Kind: "text", Status: model.StatusRead,
+			Text: "תשובה ארוכה שתופסת כמה שורות כדי לבדוק גלילה\nsecond line of the reply\nthird line, and a fairly long one so it wraps inside the bubble at this width\nlast line"}
+		d.st.UpsertMessage(r)
+		d.st.BumpChat(chat, r.TS, r.Text, true)
+		if c, err := d.st.Chat(chat); err == nil {
+			d.sink.Emit("chat", c)
+		}
+		d.sink.Emit("msg", r)
 	}()
 	return m, nil
 }
@@ -69,7 +78,7 @@ func openDemo() (*store.Store, error) {
 	}
 	for i := 0; i < 200; i++ { // long history to exercise paging and the virtual list
 		add(yossi, fmt.Sprint("y", i), yossi, "Yossi", i%3 == 0, int64(86400*3+(200-i)*60),
-			fmt.Sprintf("message %d — הודעה מספר %d", i, i), "text", false)
+			demoText(i), "text", false)
 	}
 	add(yossi, "y-last", yossi, "Yossi", false, 3600, "Are we still on for tomorrow? 🙂", "text", false)
 	add(mom, "m1", mom, "אמא", false, 7200, "היי, מה שלומך?", "text", false)
@@ -79,4 +88,16 @@ func openDemo() (*store.Store, error) {
 	add(family, "f2", "972500000004@s.whatsapp.net", "אבא", false, 300, "יפה מאוד! when are you back?", "text", true)
 	add(family, "f3", "972500000004@s.whatsapp.net", "אבא", false, 120, "<b>not bold</b> <img src=x onerror=alert(1)>", "text", true)
 	return st, nil
+}
+
+// demoText varies message length like a real chat: most short, some long
+// multi-line ones, so row heights are far from the list's estimate.
+func demoText(i int) string {
+	switch i % 5 {
+	case 0:
+		return fmt.Sprintf("message %d — הודעה ארוכה מספר %d\nשורה שנייה\nline three is long enough to wrap around inside the bubble at the normal window width\nשורה רביעית\nfifth", i, i)
+	case 3:
+		return fmt.Sprintf("message %d\nwith a second line", i)
+	}
+	return fmt.Sprintf("message %d — הודעה מספר %d", i, i)
 }

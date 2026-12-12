@@ -13,7 +13,7 @@ public static class W {
 }
 "@
 [void][W]::SetProcessDPIAware()
-$h = [W]::FindWindow("webview", "SlimChat")
+$h = [W]::FindWindow("webview", "SlimChat demo")
 if ($h -eq [IntPtr]::Zero) { Write-Error "SlimChat window not found"; exit 1 }
 $r = New-Object W+R; [void][W]::GetWindowRect($h, [ref]$r)
 $bmp = New-Object System.Drawing.Bitmap ($r.Rt - $r.L), ($r.B - $r.T)

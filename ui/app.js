@@ -21,6 +21,7 @@ const state = {
   heights: [],       // measured (or estimated) height per message
   loadingOlder: false,
   noMoreOlder: false,
+  pinned: true,      // user is following the bottom of the conversation
 };
 
 // ---------- screens ----------
@@ -120,19 +121,32 @@ function atBottom() {
   return box.scrollHeight - box.scrollTop - box.clientHeight < 40;
 }
 
+// scrollToBottom jumps to the end. Row heights are only known after a row is
+// rendered, so jumping can reveal rows whose real height differs from the
+// estimate; repeat until the layout stops changing.
 function scrollToBottom() {
+  state.pinned = true;
+  for (let i = 0; i < 8; i++) {
+    box.scrollTop = box.scrollHeight;
+    if (!renderRows()) break;
+  }
   box.scrollTop = box.scrollHeight;
-  if (renderRows()) box.scrollTop = box.scrollHeight;
-  renderRows();
 }
 
 let rafPending = false;
+let programmatic = false;
 box.addEventListener('scroll', () => {
+  if (!programmatic) state.pinned = atBottom(); // only the user's own scrolling un-pins
   if (rafPending) return;
   rafPending = true;
   requestAnimationFrame(() => {
     rafPending = false;
-    renderRows();
+    const changed = renderRows();
+    if (changed && state.pinned) {        // rows above resized: stay at the bottom
+      programmatic = true;
+      box.scrollTop = box.scrollHeight;
+      requestAnimationFrame(() => { programmatic = false; });
+    }
     if (box.scrollTop < 200) loadOlder();
   });
 });
@@ -142,6 +156,7 @@ async function openChat(jid) {
   state.msgs = [];
   state.heights = [];
   state.noMoreOlder = false;
+  state.pinned = true;
   const chat = state.chats.get(jid);
   $('conv-name').textContent = chat ? displayName(chat) : jid;
   $('empty').hidden = true;
@@ -176,7 +191,7 @@ async function loadOlder() {
 function upsertOpenMessage(m) {
   const i = state.msgs.findIndex(x => x.id === m.id);
   if (i >= 0) { state.msgs[i] = { ...state.msgs[i], ...m }; renderRows(); return; }
-  const stick = atBottom() || m.fromMe;
+  const stick = state.pinned || m.fromMe;
   state.msgs.push(m);
   state.heights.push(ROW_ESTIMATE);
   if (stick) scrollToBottom(); else renderRows();

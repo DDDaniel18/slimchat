@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
@@ -148,6 +149,7 @@ func (e *Engine) handleEvent(evt any) {
 		e.handleHistory(v)
 	case *events.Connected:
 		e.sink.Emit("conn", map[string]string{"state": "online"})
+		go e.syncLocal()
 	case *events.Disconnected, *events.StreamReplaced:
 		e.sink.Emit("conn", map[string]string{"state": "offline"})
 	case *events.PushName:
@@ -158,17 +160,43 @@ func (e *Engine) handleEvent(evt any) {
 		if jid := v.JID.ToNonAD().String(); e.refreshName(jid, "") {
 			e.emitChat(jid)
 		}
+	case *events.Archive:
+		jid := v.JID.ToNonAD().String()
+		if err := e.st.SetArchived(jid, v.Action.GetArchived()); err == nil {
+			e.emitChat(jid)
+		}
 	case *events.AppStateSyncComplete:
-		// contact names have arrived: fix any chat still showing a number
+		go e.syncLocal()
+	case *events.LoggedOut:
+		e.sink.Emit("loggedOut", map[string]any{})
+		go e.relink()
+	}
+}
+
+// syncLocal re-applies contact names and archived flags from whatsmeow's local
+// stores (no network). Runs after app-state sync and on every connect, since
+// the one-time sync may have happened in an earlier run.
+func (e *Engine) syncLocal() {
+	{
 		if chats, err := e.st.ListChats(5000); err == nil {
 			for _, c := range chats {
 				e.refreshName(c.JID, "")
 			}
-			e.sink.Emit("chats", map[string]any{})
 		}
-	case *events.LoggedOut:
-		e.sink.Emit("loggedOut", map[string]any{})
-		go e.relink()
+		e.mu.Lock()
+		cli := e.cli
+		e.mu.Unlock()
+		if cli != nil {
+			e.syncArchived(func(jid string) bool {
+				j, err := types.ParseJID(jid)
+				if err != nil {
+					return false
+				}
+				s, err := cli.Store.ChatSettings.GetChatSettings(context.Background(), j)
+				return err == nil && s.Archived
+			})
+		}
+		e.sink.Emit("chats", map[string]any{})
 	}
 }
 
@@ -240,15 +268,60 @@ func (e *Engine) ChatName(jid string) string {
 			}
 			return ""
 		}
-		if c, err := cli.Store.Contacts.GetContact(ctx, j); err == nil && c.Found {
-			for _, n := range []string{c.FullName, c.FirstName, c.PushName, c.BusinessName} {
-				if n != "" {
-					return n
-				}
-			}
+		look := nameLookup{
+			contact: func(j types.JID) (types.ContactInfo, bool) {
+				c, err := cli.Store.Contacts.GetContact(ctx, j)
+				return c, err == nil && c.Found
+			},
+			pnFor: func(j types.JID) (types.JID, bool) {
+				pn, err := cli.Store.LIDs.GetPNForLID(ctx, j)
+				return pn, err == nil && !pn.IsEmpty()
+			},
+		}
+		return look.resolve(j)
+	}
+	return ""
+}
+
+// nameLookup resolves one-to-one chat names; the funcs wrap whatsmeow's
+// contact and LID stores so the logic can be tested without a client.
+type nameLookup struct {
+	contact func(types.JID) (types.ContactInfo, bool)
+	pnFor   func(types.JID) (types.JID, bool)
+}
+
+func bestName(c types.ContactInfo) string {
+	for _, n := range []string{c.FullName, c.FirstName, c.PushName, c.BusinessName} {
+		if n != "" {
+			return n
 		}
 	}
-	return "" // the UI shows the phone number; storing it would block a real name later
+	return ""
+}
+
+// resolve returns the contact's name. Phone-number chats with no name return
+// "" (the UI shows the number). Chats addressed by LID (a hidden ID that means
+// nothing to people) go through the LID->phone map: the phone contact's name,
+// else the real phone number.
+func (l nameLookup) resolve(j types.JID) string {
+	if c, ok := l.contact(j); ok {
+		if n := bestName(c); n != "" {
+			return n
+		}
+	}
+	if j.Server != types.HiddenUserServer {
+		return ""
+	}
+	pn, ok := l.pnFor(j)
+	if !ok {
+		return ""
+	}
+	if c, ok := l.contact(pn); ok {
+		if n := bestName(c); n != "" {
+			return n
+		}
+	}
+	return "+" + pn.User
 }
 
 // refreshName re-resolves a one-to-one chat's name after contact or push-name
@@ -323,9 +396,24 @@ func (e *Engine) handleHistory(h *events.HistorySync) {
 		}
 		e.st.SetChatMeta(jid, name, isGroup)
 		e.st.SetUnread(jid, int(conv.GetUnreadCount()))
+		e.st.SetArchived(jid, conv.GetArchived())
 		e.ensureChatName(jid, isGroup, model.Message{})
 	}
 	e.sink.Emit("chats", map[string]any{}) // tell the UI to reload its list once
+	debug.FreeOSMemory()                   // history blobs are large; give the memory back now
+}
+
+// syncArchived sets every stored chat's archived flag from the phone's settings.
+func (e *Engine) syncArchived(isArchived func(jid string) bool) {
+	chats, err := e.st.ListChats(5000)
+	if err != nil {
+		return
+	}
+	for _, c := range chats {
+		if a := isArchived(c.JID); a != c.Archived {
+			e.st.SetArchived(c.JID, a)
+		}
+	}
 }
 
 // relink drops the dead device and starts QR pairing again.

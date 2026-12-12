@@ -1,9 +1,9 @@
 # Sums the private working set of a process and all its descendants
 # (SlimChat.exe + msedgewebview2.exe children). Prints per-process lines and TOTAL_MB=<n>.
-param([string]$Name = "SlimChat")
+param([string]$Name = "SlimChat", [int]$RootPid = 0)
 
 $all = Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId, Name
-$roots = $all | Where-Object { $_.Name -eq "$Name.exe" }
+$roots = if ($RootPid) { $all | Where-Object { $_.ProcessId -eq $RootPid } } else { $all | Where-Object { $_.Name -eq "$Name.exe" } }
 if (-not $roots) { Write-Error "$Name.exe is not running"; exit 1 }
 
 $ids = New-Object System.Collections.Generic.HashSet[int]

@@ -17,7 +17,7 @@ public static class WC {
   }
 }
 "@
-$top = [WC]::FindWindow("webview", "SlimChat")
+$top = [WC]::FindWindow("webview", "SlimChat demo")
 $h = [WC]::Find($top, "Chrome_RenderWidgetHostHWND")
 if ($h -eq [IntPtr]::Zero) { Write-Error "render widget not found"; exit 1 }
 if ($X -lt 0) { return }  # loaded only for its helpers (see type.ps1)

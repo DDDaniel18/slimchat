@@ -10,6 +10,7 @@ import (
 	"go.mau.fi/whatsmeow/proto/waCommon"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/proto/waHistorySync"
+	"go.mau.fi/whatsmeow/proto/waSyncAction"
 	"go.mau.fi/whatsmeow/proto/waWeb"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
@@ -241,5 +242,75 @@ func TestAnnounceLinked(t *testing.T) {
 	e.announce(false)
 	if sink.count("paired") != 1 {
 		t.Fatalf("events=%v", sink.events)
+	}
+}
+
+// User report: archived chats must not show. Live archive actions from the
+// phone set/clear the flag.
+func TestArchiveEvent(t *testing.T) {
+	e, st, sink := newTestEngine(t)
+	e.handleEvent(textEvt("A", 100))
+	e.handleEvent(&events.Archive{JID: alice, Action: &waSyncAction.ArchiveChatAction{Archived: proto.Bool(true)}})
+	if c, _ := st.Chat(alice.String()); !c.Archived {
+		t.Fatal("not archived")
+	}
+	e.handleEvent(&events.Archive{JID: alice, Action: &waSyncAction.ArchiveChatAction{Archived: proto.Bool(false)}})
+	if c, _ := st.Chat(alice.String()); c.Archived {
+		t.Fatal("still archived")
+	}
+	if sink.count("chat") < 3 {
+		t.Fatalf("events=%v", sink.events)
+	}
+}
+
+// After app-state sync, every chat takes its archived flag from the phone's
+// chat settings.
+func TestSyncArchivedFromSettings(t *testing.T) {
+	e, st, _ := newTestEngine(t)
+	e.handleEvent(textEvt("A", 100))
+	st.BumpChat(bob.String(), 50, "x", false)
+	e.syncArchived(func(jid string) bool { return jid == alice.String() })
+	a, _ := st.Chat(alice.String())
+	b, _ := st.Chat(bob.String())
+	if !a.Archived || b.Archived {
+		t.Fatalf("alice=%v bob=%v", a.Archived, b.Archived)
+	}
+}
+
+// User report: some chats showed numbers. Chats addressed by LID (hidden ID)
+// resolve through the LID->phone map to the contact name, else the real phone
+// number (never the meaningless LID digits).
+func TestResolveNameLID(t *testing.T) {
+	lid := types.NewJID("123456789012345", types.HiddenUserServer)
+	pn := types.NewJID("972501234567", types.DefaultUserServer)
+	contacts := map[types.JID]types.ContactInfo{pn: {Found: true, FullName: "Moshe"}}
+	look := nameLookup{
+		contact: func(j types.JID) (types.ContactInfo, bool) { c, ok := contacts[j]; return c, ok },
+		pnFor:   func(j types.JID) (types.JID, bool) { return pn, j == lid },
+	}
+	if got := look.resolve(lid); got != "Moshe" {
+		t.Fatalf("named: %q", got)
+	}
+	delete(contacts, pn)
+	if got := look.resolve(lid); got != "+972501234567" {
+		t.Fatalf("fallback: %q", got)
+	}
+	if got := look.resolve(pn); got != "" { // phone chats: the UI shows the number
+		t.Fatalf("pn chat: %q", got)
+	}
+}
+
+func TestHistoryArchivedFlag(t *testing.T) {
+	e, st, _ := newTestEngine(t)
+	hm := &waHistorySync.HistorySyncMsg{Message: &waWeb.WebMessageInfo{
+		Key:              &waCommon.MessageKey{RemoteJID: proto.String(alice.String()), ID: proto.String("H1")},
+		MessageTimestamp: proto.Uint64(50),
+		Message:          &waE2E.Message{Conversation: proto.String("old")},
+	}}
+	e.handleEvent(&events.HistorySync{Data: &waHistorySync.HistorySync{Conversations: []*waHistorySync.Conversation{{
+		ID: proto.String(alice.String()), Archived: proto.Bool(true), Messages: []*waHistorySync.HistorySyncMsg{hm},
+	}}}})
+	if c, _ := st.Chat(alice.String()); !c.Archived {
+		t.Fatal("history archived flag ignored")
 	}
 }

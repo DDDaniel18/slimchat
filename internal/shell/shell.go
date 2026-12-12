@@ -16,13 +16,16 @@ import (
 
 // Browser arguments that trim WebView2 memory. Applied once per process via
 // the environment variable WebView2 reads at environment creation.
+// --disable-gpu: a chat window doesn't need GPU compositing, and the GPU
+// process alone cost ~50MB (measured: demo total 139MB -> 76MB).
 const browserArgs = "--disable-features=msSmartScreenProtection,msEdgeEnhanceTextContrast " +
-	"--disable-background-networking --renderer-process-limit=1 --disable-gpu-shader-disk-cache"
+	"--disable-background-networking --renderer-process-limit=1 --disable-gpu-shader-disk-cache --disable-gpu"
 
 type Shell struct {
 	url      string
 	binds    map[string]any
 	dataPath string
+	title    string
 
 	mu     sync.Mutex
 	wv     webview2.WebView // nil while hidden
@@ -31,13 +34,26 @@ type Shell struct {
 
 // New prepares a shell; nothing is created until Show.
 func New(url string, binds map[string]any) *Shell {
-	os.Setenv("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", browserArgs)
+	args := browserArgs
+	if dev := os.Getenv("SLIMCHAT_BROWSER_ARGS"); dev != "" { // dev: try other flags
+		args = dev
+	}
+	os.Setenv("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", args)
 	return &Shell{
 		url:      url,
 		binds:    binds,
 		dataPath: filepath.Join(os.Getenv("LOCALAPPDATA"), "SlimChat", "webview"),
+		title:    "SlimChat",
 	}
 }
+
+// SetDataPath overrides where WebView2 keeps its profile (dev: demo mode uses
+// its own so it never shares browser processes with a real instance).
+func (s *Shell) SetDataPath(p string) { s.dataPath = p }
+
+// SetTitle sets the window title (dev: demo mode is "SlimChat demo" so the dev
+// tools can never drive the real window).
+func (s *Shell) SetTitle(t string) { s.title = t }
 
 // OnShow registers a callback run after the window is (re)created.
 func (s *Shell) OnShow(f func()) {
@@ -72,7 +88,7 @@ func (s *Shell) Show() {
 			DataPath:  s.dataPath,
 			AutoFocus: true,
 			WindowOptions: webview2.WindowOptions{
-				Title: "SlimChat", Width: 1000, Height: 700, Center: true,
+				Title: s.title, Width: 1000, Height: 700, Center: true,
 			},
 		})
 		if wv == nil {

@@ -9,6 +9,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"time"
 
 	"golang.org/x/sys/windows"
@@ -30,10 +31,17 @@ func main() {
 	demo := flag.Bool("demo", false, "dev: sample chats in a throwaway database, no WhatsApp connection")
 	flag.Parse()
 
+	// Keep the Go heap small: GC harder as it nears 48MB (a soft target, not
+	// a hard cap), so whatsmeow's bursts (history sync) don't linger.
+	debug.SetMemoryLimit(48 << 20)
+
 	// One instance only: two would fight over the same WhatsApp session.
-	name, _ := windows.UTF16PtrFromString("Local\\SlimChat-single-instance")
-	if _, err := windows.CreateMutex(nil, false, name); err == windows.ERROR_ALREADY_EXISTS {
-		return
+	// Demo mode has its own database and profile, so it may run alongside.
+	if !*demo {
+		name, _ := windows.UTF16PtrFromString("Local\\SlimChat-single-instance")
+		if _, err := windows.CreateMutex(nil, false, name); err == windows.ERROR_ALREADY_EXISTS {
+			return
+		}
 	}
 
 	dir := filepath.Join(os.Getenv("LOCALAPPDATA"), "SlimChat")
@@ -63,6 +71,10 @@ func main() {
 
 	binds := map[string]any{} // filled below; bound when the window is created
 	sh := shell.New(base+"index.html", binds)
+	if *demo {
+		sh.SetDataPath(filepath.Join(os.TempDir(), "slimchat-demo-webview"))
+		sh.SetTitle("SlimChat demo")
+	}
 	sink := bridge.NewUISink(sh)
 	var eng bridge.Engine
 	if *demo {
