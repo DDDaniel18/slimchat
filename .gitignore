@@ -1,0 +1,4 @@
+.superpowers/
+*.exe
+*.db
+*.db-*
