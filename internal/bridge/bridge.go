@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"log"
 	"strings"
 	"sync"
 	"time"
@@ -96,23 +97,42 @@ func (a *API) LoadMessages(chat string, beforeTS int64, beforeID string) ([]mode
 	return a.st.MessagesBefore(chat, beforeTS, beforeID, pageSize)
 }
 
-func (a *API) SendText(chat, text, quotedID string) (model.Message, error) {
+// Bound functions run on the WebView's UI thread, so anything that touches
+// the network runs in the background; results reach the page as events
+// ("msg", "status", "chat", "qr").
+
+// SendText validates and queues a message. The page sees it through the
+// "msg" event (pending), then "status" (sent, or -1 if sending failed).
+func (a *API) SendText(chat, text, quotedID string) error {
 	if strings.TrimSpace(text) == "" {
-		return model.Message{}, errors.New("empty message")
+		return errors.New("empty message")
 	}
-	c, cancel := ctx()
-	defer cancel()
-	return a.eng.SendText(c, chat, text, quotedID)
+	go func() {
+		c, cancel := ctx()
+		defer cancel()
+		a.eng.SendText(c, chat, text, quotedID) // failures are stored and emitted by the engine
+	}()
+	return nil
 }
 
 func (a *API) MarkRead(chat string) error {
-	c, cancel := ctx()
-	defer cancel()
-	return a.eng.MarkRead(c, chat)
+	go func() {
+		c, cancel := ctx()
+		defer cancel()
+		if err := a.eng.MarkRead(c, chat); err != nil {
+			log.Printf("bridge: mark read: %v", err)
+		}
+	}()
+	return nil
 }
 
 func (a *API) Pair() error {
-	return a.eng.Pair(context.Background())
+	go func() {
+		if err := a.eng.Pair(context.Background()); err != nil {
+			log.Printf("bridge: pair: %v", err)
+		}
+	}()
+	return nil
 }
 
 func (a *API) State() (map[string]any, error) {

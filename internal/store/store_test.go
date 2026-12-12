@@ -2,6 +2,7 @@ package store
 
 import (
 	"testing"
+	"time"
 
 	"slimchat/internal/model"
 )
@@ -151,5 +152,54 @@ func TestPagingSameSecondBoundary(t *testing.T) {
 	rest, _ := s.MessagesBefore("c", oldest.TS, oldest.ID, 10)
 	if len(first)+len(rest) != 4 {
 		t.Fatalf("first=%v rest=%v", first, rest)
+	}
+}
+
+// Review #3: failed and stale pending messages.
+func TestFailPending(t *testing.T) {
+	s := open(t)
+	p := msg("c", "p", 1)
+	p.FromMe, p.Status = true, model.StatusPending
+	s.UpsertMessage(p)
+	sent := msg("c", "s", 2)
+	sent.FromMe, sent.Status = true, model.StatusSent
+	s.UpsertMessage(sent)
+	if n, err := s.FailPending(); err != nil || n != 1 {
+		t.Fatalf("n=%d err=%v", n, err)
+	}
+	a, _ := s.Message("c", "p")
+	b, _ := s.Message("c", "s")
+	if a.Status != model.StatusFailed || b.Status != model.StatusSent {
+		t.Fatalf("p=%d s=%d", a.Status, b.Status)
+	}
+	s.SetStatus("c", "p", model.StatusSent) // a late ack still wins
+	if a, _ = s.Message("c", "p"); a.Status != model.StatusSent {
+		t.Fatalf("after ack p=%d", a.Status)
+	}
+}
+
+// Review #7: a write transaction (read-then-write, like whatsmeow's session
+// update) must not fail with SQLITE_BUSY when another connection writes in
+// between.
+func TestConcurrentWriteTransactions(t *testing.T) {
+	s := open(t)
+	s.UpsertChat(model.Chat{JID: "x"})
+	tx, err := s.DB().Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	tx.QueryRow(`SELECT COUNT(*) FROM chats`).Scan(&n)
+	done := make(chan error, 1)
+	go func() { _, err := s.DB().Exec(`UPDATE chats SET unread = 5 WHERE jid = 'x'`); done <- err }()
+	time.Sleep(300 * time.Millisecond)
+	if _, err := tx.Exec(`UPDATE chats SET name = 'n' WHERE jid = 'x'`); err != nil {
+		t.Fatalf("tx write: %v", err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("other write: %v", err)
 	}
 }

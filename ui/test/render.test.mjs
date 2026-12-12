@@ -62,3 +62,9 @@ test('formatTime', () => {
   assert.equal(formatTime(sec(new Date(2026, 11, 12, 14, 5)), now), '14:05');
   assert.equal(formatTime(sec(new Date(2026, 11, 3, 9, 0)), now), '03/12');
 });
+
+test('renderMessage failed send', () => {
+  const t = renderMessage(fakeDoc, { ...base, fromMe: true, status: -1 }, {}).find('tick');
+  assert.ok(t.classList.contains('tick-failed'));
+  assert.equal(t.textContent, '⚠ not sent');
+});

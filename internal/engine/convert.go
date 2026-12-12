@@ -33,7 +33,13 @@ func FromHistory(conv *waHistorySync.Conversation) []model.Message {
 	var out []model.Message
 	for _, hm := range conv.GetMessages() {
 		w := hm.GetMessage()
-		if w == nil || w.GetKey() == nil || !displayable(w.GetMessage()) {
+		if w == nil || w.GetKey() == nil {
+			continue
+		}
+		// live events arrive unwrapped; history needs it done here
+		// (disappearing-message chats, view once, document with caption)
+		content := events.UnwrapMessage(w.GetMessage())
+		if !displayable(content) {
 			continue
 		}
 		key := w.GetKey()
@@ -54,7 +60,7 @@ func FromHistory(conv *waHistorySync.Conversation) []model.Message {
 		default:
 			m.SenderJID = chat.String()
 		}
-		fillContent(&m, w.GetMessage())
+		fillContent(&m, content)
 		out = append(out, m)
 	}
 	return out

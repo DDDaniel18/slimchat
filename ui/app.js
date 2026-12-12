@@ -209,8 +209,9 @@ $('composer').addEventListener('submit', async e => {
   input.value = '';
   autoGrow();
   try {
-    const m = await api.send(state.open, text, '');
-    if (m && m.chat === state.open) upsertOpenMessage(m);
+    // returns at once; the message arrives as a "msg" event (pending), then
+    // "status" events (sent / read, or -1 = not sent)
+    await api.send(state.open, text, '');
   } catch (err) {
     input.value = text; // give the text back so nothing is lost
     autoGrow();
@@ -226,7 +227,11 @@ const handlers = {
   loggedOut: () => { state.open = null; state.chats.clear(); showQR(null, ''); },
   conn: p => setConn(p.state),
   chats: () => reloadChats(),
-  chat: c => { state.chats.set(c.jid, c); renderChatList(); },
+  chat: c => {
+    state.chats.set(c.jid, c);
+    renderChatList();
+    if (c.jid === state.open) markReadIfVisible();
+  },
   msg: m => {
     if (m.chat !== state.open) return;
     upsertOpenMessage(m);
@@ -235,7 +240,7 @@ const handlers = {
   status: p => {
     if (p.chat !== state.open) return;
     const m = state.msgs.find(x => x.id === p.id);
-    if (m && p.status > m.status) { m.status = p.status; renderRows(); }
+    if (m && m.status !== p.status) { m.status = p.status; renderRows(); }
   },
 };
 

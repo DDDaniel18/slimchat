@@ -41,7 +41,7 @@ export function renderChatRow(doc, chat, now) {
   return row;
 }
 
-const TICKS = { 1: ['tick-sent', '✓'], 2: ['tick-delivered', '✓✓'], 3: ['tick-read', '✓✓'] };
+const TICKS = { [-1]: ['tick-failed', '⚠ not sent'], 1: ['tick-sent', '✓'], 2: ['tick-delivered', '✓✓'], 3: ['tick-read', '✓✓'] };
 
 export function renderMessage(doc, msg, { isGroup = false, now = Date.now() } = {}) {
   const box = el(doc, 'div', 'msg ' + (msg.fromMe ? 'out' : 'in'));

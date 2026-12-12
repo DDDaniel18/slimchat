@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -144,5 +146,100 @@ func TestHistorySyncNoUnreadBump(t *testing.T) {
 	msgs, _ := st.MessagesBefore(alice.String(), 0, "", 10)
 	if len(chats) != 1 || chats[0].Unread != 0 || chats[0].Name != "Alice" || chats[0].LastTS != 50 || len(msgs) != 1 {
 		t.Fatalf("chats=%+v msgs=%d", chats, len(msgs))
+	}
+}
+
+// Review #1: "chat" must reach the UI before "msg", so the open chat's
+// mark-read logic sees the new unread count.
+func TestChatEmittedBeforeMsg(t *testing.T) {
+	e, _, sink := newTestEngine(t)
+	e.handleEvent(textEvt("A", 100))
+	ci, mi := -1, -1
+	for i, n := range sink.events {
+		if n == "chat" && ci < 0 {
+			ci = i
+		}
+		if n == "msg" && mi < 0 {
+			mi = i
+		}
+	}
+	if ci < 0 || mi < 0 || ci > mi {
+		t.Fatalf("events=%v", sink.events)
+	}
+}
+
+// Review #3: a pending message left behind (crash/quit mid-send) is marked
+// failed at startup instead of spinning forever.
+func TestFailedSendMarked(t *testing.T) {
+	e, st, sink := newTestEngine(t)
+	st.UpsertMessage(model.Message{ID: "P", ChatJID: alice.String(), FromMe: true, TS: 1, Kind: "text", Text: "x"})
+	e.markFailed(alice.String(), "P")
+	m, _ := st.Message(alice.String(), "P")
+	if m.Status != model.StatusFailed || sink.count("status") != 1 {
+		t.Fatalf("status=%d events=%v", m.Status, sink.events)
+	}
+}
+
+// Review #4: status updates and broadcast lists are not chats.
+func TestBroadcastIgnored(t *testing.T) {
+	e, st, _ := newTestEngine(t)
+	ev := evt(types.StatusBroadcastJID, alice, &waE2E.Message{Conversation: proto.String("my status")})
+	ev.Info.IsGroup = true
+	e.handleEvent(ev)
+	e.handleEvent(&events.HistorySync{Data: &waHistorySync.HistorySync{Conversations: []*waHistorySync.Conversation{{
+		ID: proto.String(types.StatusBroadcastJID.String()),
+	}}}})
+	if chats, _ := st.ListChats(10); len(chats) != 0 {
+		t.Fatalf("chats=%+v", chats)
+	}
+	if _, err := e.SendText(context.Background(), types.StatusBroadcastJID.String(), "hi", ""); !errors.Is(err, ErrBroadcast) {
+		t.Fatalf("send to status: err=%v", err)
+	}
+}
+
+// Review #5: history messages arrive wrapped (disappearing chats, view once).
+func TestHistoryUnwrapsEphemeral(t *testing.T) {
+	conv := &waHistorySync.Conversation{ID: proto.String(alice.String()), Messages: []*waHistorySync.HistorySyncMsg{{
+		Message: &waWeb.WebMessageInfo{
+			Key:              &waCommon.MessageKey{RemoteJID: proto.String(alice.String()), ID: proto.String("E1")},
+			MessageTimestamp: proto.Uint64(1),
+			Message: &waE2E.Message{EphemeralMessage: &waE2E.FutureProofMessage{
+				Message: &waE2E.Message{Conversation: proto.String("secret")},
+			}},
+		},
+	}}}
+	got := FromHistory(conv)
+	if len(got) != 1 || got[0].Text != "secret" || got[0].Kind != "text" {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+// Review #6: a phone number is never stored as a name (the UI shows it as a
+// fallback), so a real name can fill in later; push name updates fill it.
+func TestNoPhoneNumberAsName(t *testing.T) {
+	e, st, sink := newTestEngine(t)
+	ev := textEvt("A", 100)
+	ev.Info.PushName = ""
+	e.handleEvent(ev)
+	if c, _ := st.Chat(alice.String()); c.Name != "" {
+		t.Fatalf("name=%q", c.Name)
+	}
+	e.handleEvent(&events.PushName{JID: alice, NewPushName: "Alice"})
+	if c, _ := st.Chat(alice.String()); c.Name != "Alice" {
+		t.Fatalf("after push name: %q", c.Name)
+	}
+	if sink.count("chat") < 2 {
+		t.Fatalf("events=%v", sink.events)
+	}
+}
+
+// Review minor #1 (re-graded): a linked device announces "paired" when it
+// connects, so a page that asked too early still leaves the QR screen.
+func TestAnnounceLinked(t *testing.T) {
+	e, _, sink := newTestEngine(t)
+	e.announce(true)
+	e.announce(false)
+	if sink.count("paired") != 1 {
+		t.Fatalf("events=%v", sink.events)
 	}
 }

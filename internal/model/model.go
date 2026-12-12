@@ -15,6 +15,7 @@ type Chat struct {
 
 // Message status values.
 const (
+	StatusFailed    = -1 // send failed (or the app quit mid-send); a late ack still raises it
 	StatusPending   = 0
 	StatusSent      = 1
 	StatusDelivered = 2

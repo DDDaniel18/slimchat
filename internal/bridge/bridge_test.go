@@ -6,8 +6,10 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"slimchat/internal/model"
 	"slimchat/internal/store"
@@ -61,13 +63,14 @@ func TestSinkJSONEscaping(t *testing.T) {
 	}
 }
 
-type fakeEngine struct{ sent, read int }
+type fakeEngine struct{ sent atomic.Int32 }
 
+func (f *fakeEngine) sentCount() int32 { return f.sent.Load() }
 func (f *fakeEngine) SendText(ctx context.Context, chat, text, quotedID string) (model.Message, error) {
-	f.sent++
+	f.sent.Add(1)
 	return model.Message{Text: text}, nil
 }
-func (f *fakeEngine) MarkRead(ctx context.Context, chat string) error { f.read++; return nil }
+func (f *fakeEngine) MarkRead(ctx context.Context, chat string) error { return nil }
 func (f *fakeEngine) Pair(ctx context.Context) error                  { return nil }
 func (f *fakeEngine) Paired() bool                                    { return true }
 
@@ -84,11 +87,18 @@ func newAPI(t *testing.T) (*API, *fakeEngine, *UISink) {
 
 func TestSendTextRejectsBlank(t *testing.T) {
 	api, eng, _ := newAPI(t)
-	if _, err := api.SendText("c", " \n\t ", ""); err == nil || eng.sent != 0 {
-		t.Fatalf("err=%v sent=%d", err, eng.sent)
+	if err := api.SendText("c", " \n\t ", ""); err == nil {
+		t.Fatal("blank text accepted")
 	}
-	if _, err := api.SendText("c", "hi", ""); err != nil || eng.sent != 1 {
-		t.Fatalf("err=%v sent=%d", err, eng.sent)
+	if err := api.SendText("c", "hi", ""); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(time.Second) // sending happens in the background
+	for eng.sentCount() != 1 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if n := eng.sentCount(); n != 1 {
+		t.Fatalf("sent=%d", n)
 	}
 }
 
@@ -122,5 +132,39 @@ func TestQREventCarriesImage(t *testing.T) {
 	s.Emit("qr", map[string]string{"code": ""}) // expired: no image
 	if strings.Contains(ev.js[1], "data:image") {
 		t.Fatalf("expired qr has image: %.120s", ev.js[1])
+	}
+}
+
+// Review #2: bound functions run on the WebView UI thread; network work must
+// not block them.
+type slowEngine struct {
+	fakeEngine
+	release chan struct{}
+}
+
+func (s *slowEngine) SendText(ctx context.Context, chat, text, q string) (model.Message, error) {
+	<-s.release
+	return model.Message{}, nil
+}
+func (s *slowEngine) MarkRead(ctx context.Context, chat string) error { <-s.release; return nil }
+func (s *slowEngine) Pair(ctx context.Context) error                  { <-s.release; return nil }
+
+func TestBoundCallsDoNotBlock(t *testing.T) {
+	st, _ := store.Open(t.TempDir() + "/t.db")
+	defer st.Close()
+	eng := &slowEngine{release: make(chan struct{})}
+	defer close(eng.release)
+	api := NewAPI(eng, st, NewUISink(&fakeEval{}))
+	done := make(chan struct{})
+	go func() {
+		api.SendText("c", "hi", "")
+		api.MarkRead("c")
+		api.Pair()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("bound calls blocked on the network")
 	}
 }

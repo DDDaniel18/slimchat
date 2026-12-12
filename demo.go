@@ -33,6 +33,10 @@ func (d *demoEngine) SendText(_ context.Context, chat, text, quoted string) (mod
 		TS: time.Now().Unix(), Kind: "text", Text: text, Status: model.StatusSent}
 	d.st.UpsertMessage(m)
 	d.st.BumpChat(chat, m.TS, text, false)
+	if c, err := d.st.Chat(chat); err == nil {
+		d.sink.Emit("chat", c)
+	}
+	d.sink.Emit("msg", m)
 	go func() { // pretend the other side reads it
 		time.Sleep(1500 * time.Millisecond)
 		d.st.SetStatus(chat, m.ID, model.StatusRead)

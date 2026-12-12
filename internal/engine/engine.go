@@ -28,6 +28,12 @@ type Sink interface {
 	Emit(name string, payload any)
 }
 
+// ErrBroadcast refuses sending to status@broadcast or a broadcast list: that
+// would post a WhatsApp Status to every contact.
+var ErrBroadcast = errors.New("status updates and broadcast lists are not supported")
+
+func isBroadcast(jid string) bool { return strings.HasSuffix(jid, "@"+types.BroadcastServer) }
+
 type Engine struct {
 	st   *store.Store
 	sink Sink
@@ -55,6 +61,9 @@ func (e *Engine) Paired() bool {
 
 // Start opens the device store and connects, pairing by QR if needed.
 func (e *Engine) Start(ctx context.Context) error {
+	if n, err := e.st.FailPending(); err == nil && n > 0 {
+		log.Printf("engine: %d message(s) left pending by the last run marked failed", n)
+	}
 	e.container = sqlstore.NewWithDB(e.st.DB(), "sqlite3", waLog.Noop)
 	if err := e.container.Upgrade(ctx); err != nil {
 		return err
@@ -74,10 +83,20 @@ func (e *Engine) connect(ctx context.Context) error {
 	e.mu.Unlock()
 
 	e.sink.Emit("conn", map[string]string{"state": "connecting"})
-	if cli.Store.ID != nil {
+	linked := cli.Store.ID != nil
+	e.announce(linked)
+	if linked {
 		return cli.Connect()
 	}
 	return e.Pair(ctx)
+}
+
+// announce tells the UI a linked device exists, so a page that asked for the
+// state before the client was ready still leaves the QR screen.
+func (e *Engine) announce(linked bool) {
+	if linked {
+		e.sink.Emit("paired", map[string]any{})
+	}
 }
 
 // Pair shows QR codes until the phone links or the codes run out. After a
@@ -116,6 +135,9 @@ func (e *Engine) Pair(ctx context.Context) error {
 func (e *Engine) handleEvent(evt any) {
 	switch v := evt.(type) {
 	case *events.Message:
+		if v.Info.Chat.Server == types.BroadcastServer {
+			return // Status updates and broadcast lists are not chats (spec non-goal)
+		}
 		if v.IsEdit || !displayable(v.Message) {
 			return // edits, reactions, deletes, poll votes: M3
 		}
@@ -128,6 +150,22 @@ func (e *Engine) handleEvent(evt any) {
 		e.sink.Emit("conn", map[string]string{"state": "online"})
 	case *events.Disconnected, *events.StreamReplaced:
 		e.sink.Emit("conn", map[string]string{"state": "offline"})
+	case *events.PushName:
+		if jid := v.JID.ToNonAD().String(); e.refreshName(jid, v.NewPushName) {
+			e.emitChat(jid)
+		}
+	case *events.Contact:
+		if jid := v.JID.ToNonAD().String(); e.refreshName(jid, "") {
+			e.emitChat(jid)
+		}
+	case *events.AppStateSyncComplete:
+		// contact names have arrived: fix any chat still showing a number
+		if chats, err := e.st.ListChats(5000); err == nil {
+			for _, c := range chats {
+				e.refreshName(c.JID, "")
+			}
+			e.sink.Emit("chats", map[string]any{})
+		}
 	case *events.LoggedOut:
 		e.sink.Emit("loggedOut", map[string]any{})
 		go e.relink()
@@ -149,8 +187,9 @@ func (e *Engine) storeMessage(m model.Message, countUnread, isGroup bool) {
 		log.Printf("engine: bump chat: %v", err)
 	}
 	e.ensureChatName(m.ChatJID, isGroup, m)
-	e.sink.Emit("msg", m)
+	// "chat" first: the open chat's mark-read logic needs the new unread count.
 	e.emitChat(m.ChatJID)
+	e.sink.Emit("msg", m)
 }
 
 func (e *Engine) emitChat(jid string) {
@@ -209,10 +248,25 @@ func (e *Engine) ChatName(jid string) string {
 			}
 		}
 	}
-	if j.Server == types.DefaultUserServer {
-		return "+" + j.User
+	return "" // the UI shows the phone number; storing it would block a real name later
+}
+
+// refreshName re-resolves a one-to-one chat's name after contact or push-name
+// info changes. fallback is used when the contact store has nothing better.
+func (e *Engine) refreshName(jid, fallback string) bool {
+	c, err := e.st.Chat(jid)
+	if err != nil || c.IsGroup {
+		return false
 	}
-	return ""
+	name := e.ChatName(jid)
+	if name == "" {
+		name = fallback
+	}
+	if name == "" || name == c.Name {
+		return false
+	}
+	e.st.SetChatMeta(jid, name, false)
+	return true
 }
 
 func (e *Engine) handleReceipt(r *events.Receipt) {
@@ -242,8 +296,11 @@ func (e *Engine) handleReceipt(r *events.Receipt) {
 
 func (e *Engine) handleHistory(h *events.HistorySync) {
 	for _, conv := range h.Data.GetConversations() {
-		msgs := FromHistory(conv)
 		jid := conv.GetID()
+		if isBroadcast(jid) {
+			continue
+		}
+		msgs := FromHistory(conv)
 		isGroup := strings.HasSuffix(jid, "@"+types.GroupServer)
 		var latest *model.Message
 		for i := range msgs {
@@ -292,6 +349,9 @@ func (e *Engine) relink() {
 // SendText sends a text (optionally quoting quotedID) and returns the stored
 // message. It is saved as pending first so it shows instantly.
 func (e *Engine) SendText(ctx context.Context, chatJID, text, quotedID string) (model.Message, error) {
+	if isBroadcast(chatJID) {
+		return model.Message{}, ErrBroadcast
+	}
 	e.mu.Lock()
 	cli := e.cli
 	e.mu.Unlock()
@@ -330,12 +390,26 @@ func (e *Engine) SendText(ctx context.Context, chatJID, text, quotedID string) (
 	e.storeMessage(m, false, to.Server == types.GroupServer)
 
 	if _, err := cli.SendMessage(ctx, to, msg, whatsmeow.SendRequestExtra{ID: m.ID}); err != nil {
+		log.Printf("engine: send: %v", err)
+		e.markFailed(chatJID, m.ID)
+		m.Status = model.StatusFailed
 		return m, err
 	}
 	e.st.SetStatus(chatJID, m.ID, model.StatusSent)
 	m.Status = model.StatusSent
 	e.sink.Emit("status", map[string]any{"chat": chatJID, "id": m.ID, "status": m.Status})
 	return m, nil
+}
+
+// markFailed flags a pending message as not sent and tells the UI.
+func (e *Engine) markFailed(chatJID, id string) {
+	if err := e.st.MarkFailed(chatJID, id); err != nil {
+		log.Printf("engine: mark failed: %v", err)
+		return
+	}
+	if m, err := e.st.Message(chatJID, id); err == nil {
+		e.sink.Emit("status", map[string]any{"chat": chatJID, "id": id, "status": m.Status})
+	}
 }
 
 // MarkRead sends read receipts for the chat's unread incoming messages and

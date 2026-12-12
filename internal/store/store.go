@@ -16,7 +16,7 @@ type Store struct{ db *sql.DB }
 // Open opens (or creates) the database at path and runs migrations.
 func Open(path string) (*Store, error) {
 	db, err := sql.Open("sqlite", "file:"+path+
-		"?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)")
+		"?_txlock=immediate&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)")
 	if err != nil {
 		return nil, err
 	}
@@ -199,4 +199,20 @@ func (s *Store) Message(chatJID, id string) (model.Message, error) {
 		&m.SenderName, &m.FromMe, &m.TS, &m.Kind, &m.Text, &m.QuotedID, &m.Forwarded, &m.Edited,
 		&m.Revoked, &m.Status, &m.Extra)
 	return m, err
+}
+
+// MarkFailed flags one of my messages as not sent, if it is still pending.
+func (s *Store) MarkFailed(chatJID, id string) error {
+	_, err := s.db.Exec(`UPDATE messages SET status = -1 WHERE chat_jid = ? AND id = ? AND status = 0`, chatJID, id)
+	return err
+}
+
+// FailPending flags every still-pending message as failed. Run at startup:
+// anything pending then was cut off by a quit or crash mid-send.
+func (s *Store) FailPending() (int64, error) {
+	res, err := s.db.Exec(`UPDATE messages SET status = -1 WHERE from_me = 1 AND status = 0`)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }

@@ -51,6 +51,7 @@ body { font: 14px "Segoe UI", "Noto Sans Hebrew", sans-serif; background: var(--
 .msg .meta { text-align: end; font-size: 11px; color: var(--muted); }
 .tick { margin-inline-start: 4px; }
 .tick-read { color: #53bdeb; }
+.tick-failed { color: #e5484d; }
 
 #composer { display: flex; gap: 8px; padding: 8px 12px; background: var(--panel); }
 #input { flex: 1; resize: none; border: 0; border-radius: 8px; padding: 9px 12px; background: var(--bg); color: var(--text); font: inherit; max-height: 140px; outline: none; unicode-bidi: plaintext; }
