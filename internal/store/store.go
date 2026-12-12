@@ -1,0 +1,164 @@
+// Package store keeps chats and messages in SQLite (pure-Go modernc driver).
+// The same *sql.DB also hosts whatsmeow's device store.
+package store
+
+import (
+	"database/sql"
+	"fmt"
+
+	"slimchat/internal/model"
+
+	_ "modernc.org/sqlite"
+)
+
+type Store struct{ db *sql.DB }
+
+// Open opens (or creates) the database at path and runs migrations.
+func Open(path string) (*Store, error) {
+	db, err := sql.Open("sqlite", "file:"+path+
+		"?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)")
+	if err != nil {
+		return nil, err
+	}
+	s := &Store{db: db}
+	if err := s.migrate(); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
+func (s *Store) DB() *sql.DB  { return s.db }
+func (s *Store) Close() error { return s.db.Close() }
+
+func (s *Store) migrate() error {
+	if _, err := s.db.Exec(`CREATE TABLE IF NOT EXISTS schema_version (v INTEGER NOT NULL)`); err != nil {
+		return err
+	}
+	var v int
+	if err := s.db.QueryRow(`SELECT COALESCE(MAX(v), 0) FROM schema_version`).Scan(&v); err != nil {
+		return err
+	}
+	for ; v < len(migrations); v++ {
+		tx, err := s.db.Begin()
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(migrations[v]); err != nil {
+			tx.Rollback()
+			return fmt.Errorf("migration %d: %w", v+1, err)
+		}
+		if _, err := tx.Exec(`INSERT INTO schema_version (v) VALUES (?)`, v+1); err != nil {
+			tx.Rollback()
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// UpsertMessage inserts m, or on a duplicate (chat, id) refreshes its content
+// while keeping the higher status. inserted reports whether the row is new.
+func (s *Store) UpsertMessage(m model.Message) (inserted bool, err error) {
+	res, err := s.db.Exec(`INSERT INTO messages
+		(chat_jid, id, sender_jid, sender_name, from_me, ts, kind, text, quoted_id, forwarded, edited, revoked, status, extra)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+		ON CONFLICT (chat_jid, id) DO NOTHING`,
+		m.ChatJID, m.ID, m.SenderJID, m.SenderName, m.FromMe, m.TS, m.Kind, m.Text,
+		m.QuotedID, m.Forwarded, m.Edited, m.Revoked, m.Status, m.Extra)
+	if err != nil {
+		return false, err
+	}
+	if n, _ := res.RowsAffected(); n == 1 {
+		return true, nil
+	}
+	return false, s.SetStatus(m.ChatJID, m.ID, m.Status)
+}
+
+func (s *Store) UpsertChat(c model.Chat) error {
+	_, err := s.db.Exec(`INSERT INTO chats (jid, name, last_ts, last_preview, unread, pinned, muted, archived, is_group)
+		VALUES (?,?,?,?,?,?,?,?,?)
+		ON CONFLICT (jid) DO UPDATE SET name=excluded.name, last_ts=excluded.last_ts,
+			last_preview=excluded.last_preview, unread=excluded.unread, pinned=excluded.pinned,
+			muted=excluded.muted, archived=excluded.archived, is_group=excluded.is_group`,
+		c.JID, c.Name, c.LastTS, c.LastPreview, c.Unread, c.Pinned, c.Muted, c.Archived, c.IsGroup)
+	return err
+}
+
+// BumpChat records activity in a chat, creating it if missing. An older ts
+// leaves the last-message fields alone; incUnread adds one unread either way.
+func (s *Store) BumpChat(jid string, ts int64, preview string, incUnread bool) error {
+	inc := 0
+	if incUnread {
+		inc = 1
+	}
+	_, err := s.db.Exec(`INSERT INTO chats (jid, last_ts, last_preview, unread) VALUES (?,?,?,?)
+		ON CONFLICT (jid) DO UPDATE SET
+			last_preview = CASE WHEN excluded.last_ts >= chats.last_ts THEN excluded.last_preview ELSE chats.last_preview END,
+			last_ts      = MAX(chats.last_ts, excluded.last_ts),
+			unread       = chats.unread + ?`,
+		jid, ts, preview, inc, inc)
+	return err
+}
+
+func (s *Store) ListChats(limit int) ([]model.Chat, error) {
+	rows, err := s.db.Query(`SELECT jid, name, last_ts, last_preview, unread, pinned, muted, archived, is_group
+		FROM chats ORDER BY pinned DESC, last_ts DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []model.Chat
+	for rows.Next() {
+		var c model.Chat
+		if err := rows.Scan(&c.JID, &c.Name, &c.LastTS, &c.LastPreview, &c.Unread,
+			&c.Pinned, &c.Muted, &c.Archived, &c.IsGroup); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// MessagesBefore returns up to limit messages older than beforeTS (0 = latest),
+// oldest first.
+func (s *Store) MessagesBefore(chatJID string, beforeTS int64, limit int) ([]model.Message, error) {
+	if beforeTS == 0 {
+		beforeTS = 1<<63 - 1
+	}
+	rows, err := s.db.Query(`SELECT chat_jid, id, sender_jid, sender_name, from_me, ts, kind, text,
+			quoted_id, forwarded, edited, revoked, status, extra
+		FROM messages WHERE chat_jid = ? AND ts < ? ORDER BY ts DESC, rowid DESC LIMIT ?`,
+		chatJID, beforeTS, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []model.Message
+	for rows.Next() {
+		var m model.Message
+		if err := rows.Scan(&m.ChatJID, &m.ID, &m.SenderJID, &m.SenderName, &m.FromMe, &m.TS, &m.Kind,
+			&m.Text, &m.QuotedID, &m.Forwarded, &m.Edited, &m.Revoked, &m.Status, &m.Extra); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+		out[i], out[j] = out[j], out[i]
+	}
+	return out, rows.Err()
+}
+
+// SetStatus raises a message's status; it never lowers it.
+func (s *Store) SetStatus(chatJID, id string, status int) error {
+	_, err := s.db.Exec(`UPDATE messages SET status = MAX(status, ?) WHERE chat_jid = ? AND id = ?`,
+		status, chatJID, id)
+	return err
+}
+
+func (s *Store) MarkChatRead(jid string) error {
+	_, err := s.db.Exec(`UPDATE chats SET unread = 0 WHERE jid = ?`, jid)
+	return err
+}

@@ -1,0 +1,39 @@
+// Package model holds the chat and message types shared by store, engine and UI.
+package model
+
+type Chat struct {
+	JID         string `json:"jid"`
+	Name        string `json:"name"`
+	LastPreview string `json:"lastPreview"`
+	LastTS      int64  `json:"lastTS"`
+	Unread      int    `json:"unread"`
+	Pinned      bool   `json:"pinned"`
+	Muted       bool   `json:"muted"`
+	Archived    bool   `json:"archived"`
+	IsGroup     bool   `json:"isGroup"`
+}
+
+// Message status values.
+const (
+	StatusPending   = 0
+	StatusSent      = 1
+	StatusDelivered = 2
+	StatusRead      = 3
+)
+
+type Message struct {
+	ID         string `json:"id"`
+	ChatJID    string `json:"chat"`
+	SenderJID  string `json:"sender"`
+	SenderName string `json:"senderName"`
+	FromMe     bool   `json:"fromMe"`
+	TS         int64  `json:"ts"` // unix seconds
+	Kind       string `json:"kind"` // "text", "unsupported" (M1); M2/M3 add more
+	Text       string `json:"text"` // body, or a placeholder like "[sticker]"
+	QuotedID   string `json:"quotedId"`
+	Forwarded  bool   `json:"forwarded"`
+	Edited     bool   `json:"edited"`
+	Revoked    bool   `json:"revoked"`
+	Status     int    `json:"status"`
+	Extra      string `json:"extra"` // kind-specific JSON (media/poll/location...)
+}

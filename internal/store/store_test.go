@@ -1,0 +1,112 @@
+package store
+
+import (
+	"testing"
+
+	"slimchat/internal/model"
+)
+
+func open(t *testing.T) *Store {
+	t.Helper()
+	s, err := Open(t.TempDir() + "/t.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	return s
+}
+
+func msg(chat, id string, ts int64) model.Message {
+	return model.Message{ID: id, ChatJID: chat, SenderJID: "s@x", TS: ts, Kind: "text", Text: "hi"}
+}
+
+func TestUpsertMessageDedup(t *testing.T) {
+	s := open(t)
+	ins, err := s.UpsertMessage(msg("c", "1", 10))
+	if err != nil || !ins {
+		t.Fatalf("first insert: inserted=%v err=%v", ins, err)
+	}
+	ins, err = s.UpsertMessage(msg("c", "1", 10))
+	if err != nil || ins {
+		t.Fatalf("second insert: inserted=%v err=%v", ins, err)
+	}
+	var n int
+	s.DB().QueryRow(`SELECT COUNT(*) FROM messages`).Scan(&n)
+	if n != 1 {
+		t.Fatalf("rows=%d want 1", n)
+	}
+}
+
+func TestStatusNeverLowers(t *testing.T) {
+	s := open(t)
+	s.UpsertMessage(msg("c", "1", 10))
+	s.SetStatus("c", "1", 3)
+	s.SetStatus("c", "1", 1)
+	m := msg("c", "1", 10)
+	m.Status = 1
+	s.UpsertMessage(m)
+	got, _ := s.MessagesBefore("c", 0, 10)
+	if len(got) != 1 || got[0].Status != 3 {
+		t.Fatalf("status=%v want 3", got)
+	}
+}
+
+func TestListChatsOrder(t *testing.T) {
+	s := open(t)
+	s.UpsertChat(model.Chat{JID: "A", LastTS: 1, Pinned: true})
+	s.UpsertChat(model.Chat{JID: "B", LastTS: 5})
+	s.UpsertChat(model.Chat{JID: "C", LastTS: 3})
+	got, err := s.ListChats(10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var order string
+	for _, c := range got {
+		order += c.JID
+	}
+	if order != "ABC" {
+		t.Fatalf("order=%q want ABC", order)
+	}
+}
+
+func TestBumpChatUnread(t *testing.T) {
+	s := open(t)
+	s.BumpChat("c", 10, "first", true)
+	s.BumpChat("c", 20, "second", true)
+	chats, _ := s.ListChats(10)
+	if chats[0].Unread != 2 || chats[0].LastPreview != "second" {
+		t.Fatalf("got %+v", chats[0])
+	}
+	s.MarkChatRead("c")
+	s.BumpChat("c", 15, "older", false)
+	chats, _ = s.ListChats(10)
+	if chats[0].Unread != 0 || chats[0].LastPreview != "second" || chats[0].LastTS != 20 {
+		t.Fatalf("got %+v", chats[0])
+	}
+}
+
+func TestMessagesBeforePaging(t *testing.T) {
+	s := open(t)
+	for i := int64(1); i <= 120; i++ {
+		s.UpsertMessage(msg("c", string(rune('a'+i%26))+string(rune(i)), i))
+	}
+	page, _ := s.MessagesBefore("c", 0, 50)
+	if len(page) != 50 || page[0].TS != 71 || page[49].TS != 120 {
+		t.Fatalf("latest page: len=%d first=%d last=%d", len(page), page[0].TS, page[len(page)-1].TS)
+	}
+	page, _ = s.MessagesBefore("c", 71, 50)
+	if len(page) != 50 || page[0].TS != 21 || page[49].TS != 70 {
+		t.Fatalf("older page: len=%d first=%d last=%d", len(page), page[0].TS, page[len(page)-1].TS)
+	}
+}
+
+func TestHebrewRoundTrip(t *testing.T) {
+	s := open(t)
+	m := msg("c", "1", 1)
+	m.Text = "היי, mixed עברית 123"
+	s.UpsertMessage(m)
+	got, _ := s.MessagesBefore("c", 0, 1)
+	if got[0].Text != m.Text {
+		t.Fatalf("got %q", got[0].Text)
+	}
+}
