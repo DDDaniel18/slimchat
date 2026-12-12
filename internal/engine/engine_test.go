@@ -314,3 +314,49 @@ func TestHistoryArchivedFlag(t *testing.T) {
 		t.Fatal("history archived flag ignored")
 	}
 }
+
+// User report: chats read on the phone stayed unread. The phone syncs
+// "mark chat as read" through app state.
+func TestMarkChatAsReadEvent(t *testing.T) {
+	e, st, sink := newTestEngine(t)
+	e.handleEvent(textEvt("A", 100))
+	e.handleEvent(textEvt("B", 101))
+	e.handleEvent(&events.MarkChatAsRead{JID: alice, Action: &waSyncAction.MarkChatAsReadAction{Read: proto.Bool(true)}})
+	if c, _ := st.Chat(alice.String()); c.Unread != 0 {
+		t.Fatalf("unread=%d", c.Unread)
+	}
+	e.handleEvent(&events.MarkChatAsRead{JID: alice, Action: &waSyncAction.MarkChatAsReadAction{Read: proto.Bool(false)}})
+	if c, _ := st.Chat(alice.String()); c.Unread != 1 {
+		t.Fatalf("marked unread: unread=%d", c.Unread)
+	}
+	if sink.count("chat") < 4 {
+		t.Fatalf("events=%v", sink.events)
+	}
+}
+
+// The phone may name a chat by its LID while SlimChat stored it under the
+// phone number (or the other way round); events must land on the stored chat.
+func TestEventsFindChatByAlternateJID(t *testing.T) {
+	e, st, _ := newTestEngine(t)
+	lid := types.NewJID("123456789012345", types.HiddenUserServer)
+	e.altJID = func(j types.JID) (types.JID, bool) {
+		if j == lid {
+			return alice, true
+		}
+		return types.JID{}, false
+	}
+	e.handleEvent(textEvt("A", 100)) // stored under alice's phone JID
+	e.handleEvent(&events.Receipt{
+		MessageSource: types.MessageSource{Chat: lid, Sender: lid, IsFromMe: true},
+		MessageIDs:    []types.MessageID{"A"}, Type: types.ReceiptTypeReadSelf,
+	})
+	if c, _ := st.Chat(alice.String()); c.Unread != 0 {
+		t.Fatalf("read-self via LID: unread=%d", c.Unread)
+	}
+	ev := textEvt("B", 101) // a new message addressed by LID joins the same chat
+	ev.Info.Chat = lid
+	e.handleEvent(ev)
+	if chats, _ := st.ListChats(10); len(chats) != 1 || chats[0].Unread != 1 {
+		t.Fatalf("chats=%+v", chats)
+	}
+}

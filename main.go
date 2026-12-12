@@ -12,6 +12,8 @@ import (
 	"runtime/debug"
 	"time"
 
+	waLog "go.mau.fi/whatsmeow/util/log"
+
 	"slimchat/internal/bridge"
 	"slimchat/internal/engine"
 	"slimchat/internal/instance"
@@ -55,6 +57,8 @@ func main() {
 	}
 	if f, err := os.OpenFile(filepath.Join(dir, "slimchat.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644); err == nil {
 		log.SetOutput(f)
+		os.Stdout = f // whatsmeow's logger prints to stdout; a windowsgui exe has none
+		engine.Logger = waLog.Stdout("wa", "WARN", false)
 	}
 
 	var st *store.Store

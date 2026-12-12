@@ -23,6 +23,9 @@ import (
 	"slimchat/internal/store"
 )
 
+// Logger receives whatsmeow's logs; main points it at the log file.
+var Logger waLog.Logger = waLog.Noop
+
 // Sink receives UI events. Names: "qr" {code}, "paired", "conn" {state},
 // "msg" model.Message, "status" {chat,id,status}, "chat" model.Chat, "loggedOut".
 type Sink interface {
@@ -42,6 +45,28 @@ type Engine struct {
 	mu        sync.Mutex
 	container *sqlstore.Container
 	cli       *whatsmeow.Client // nil in tests
+
+	// altJID maps a one-to-one chat between its phone-number JID and its LID
+	// (hidden ID). WhatsApp uses either for the same person.
+	altJID func(types.JID) (types.JID, bool)
+}
+
+// chatKey returns the JID a chat is stored under: j itself, or its alternate
+// (LID <-> phone) if only that one is stored. New chats keep j.
+func (e *Engine) chatKey(j types.JID) string {
+	j = j.ToNonAD()
+	s := j.String()
+	if _, err := e.st.Chat(s); err == nil {
+		return s
+	}
+	if e.altJID != nil {
+		if alt, ok := e.altJID(j); ok {
+			if _, err := e.st.Chat(alt.ToNonAD().String()); err == nil {
+				return alt.ToNonAD().String()
+			}
+		}
+	}
+	return s
 }
 
 func newEngine(st *store.Store, sink Sink) *Engine {
@@ -65,7 +90,7 @@ func (e *Engine) Start(ctx context.Context) error {
 	if n, err := e.st.FailPending(); err == nil && n > 0 {
 		log.Printf("engine: %d message(s) left pending by the last run marked failed", n)
 	}
-	e.container = sqlstore.NewWithDB(e.st.DB(), "sqlite3", waLog.Noop)
+	e.container = sqlstore.NewWithDB(e.st.DB(), "sqlite3", Logger)
 	if err := e.container.Upgrade(ctx); err != nil {
 		return err
 	}
@@ -77,10 +102,24 @@ func (e *Engine) connect(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	cli := whatsmeow.NewClient(device, waLog.Noop)
+	cli := whatsmeow.NewClient(device, Logger)
 	cli.AddEventHandler(e.handleEvent)
 	e.mu.Lock()
 	e.cli = cli
+	e.altJID = func(j types.JID) (types.JID, bool) {
+		ctx := context.Background()
+		var alt types.JID
+		var err error
+		switch j.Server {
+		case types.HiddenUserServer:
+			alt, err = cli.Store.LIDs.GetPNForLID(ctx, j)
+		case types.DefaultUserServer:
+			alt, err = cli.Store.LIDs.GetLIDForPN(ctx, j)
+		default:
+			return types.JID{}, false
+		}
+		return alt, err == nil && !alt.IsEmpty()
+	}
 	e.mu.Unlock()
 
 	e.sink.Emit("conn", map[string]string{"state": "connecting"})
@@ -142,7 +181,9 @@ func (e *Engine) handleEvent(evt any) {
 		if v.IsEdit || !displayable(v.Message) {
 			return // edits, reactions, deletes, poll votes: M3
 		}
-		e.storeMessage(FromMessageEvent(v), !v.Info.IsFromMe, v.Info.IsGroup)
+		m := FromMessageEvent(v)
+		m.ChatJID = e.chatKey(v.Info.Chat)
+		e.storeMessage(m, !v.Info.IsFromMe, v.Info.IsGroup)
 	case *events.Receipt:
 		e.handleReceipt(v)
 	case *events.HistorySync:
@@ -160,8 +201,16 @@ func (e *Engine) handleEvent(evt any) {
 		if jid := v.JID.ToNonAD().String(); e.refreshName(jid, "") {
 			e.emitChat(jid)
 		}
+	case *events.MarkChatAsRead: // read (or marked unread) on the phone
+		jid := e.chatKey(v.JID)
+		if v.Action.GetRead() {
+			e.st.MarkChatRead(jid)
+		} else if c, err := e.st.Chat(jid); err == nil && c.Unread == 0 {
+			e.st.SetUnread(jid, 1)
+		}
+		e.emitChat(jid)
 	case *events.Archive:
-		jid := v.JID.ToNonAD().String()
+		jid := e.chatKey(v.JID)
 		if err := e.st.SetArchived(jid, v.Action.GetArchived()); err == nil {
 			e.emitChat(jid)
 		}
@@ -343,7 +392,7 @@ func (e *Engine) refreshName(jid, fallback string) bool {
 }
 
 func (e *Engine) handleReceipt(r *events.Receipt) {
-	chat := r.Chat.String()
+	chat := e.chatKey(r.Chat)
 	switch r.Type {
 	case types.ReceiptTypeReadSelf: // read on another of my devices
 		e.st.MarkChatRead(chat)
