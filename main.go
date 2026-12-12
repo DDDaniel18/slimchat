@@ -12,10 +12,9 @@ import (
 	"runtime/debug"
 	"time"
 
-	"golang.org/x/sys/windows"
-
 	"slimchat/internal/bridge"
 	"slimchat/internal/engine"
+	"slimchat/internal/instance"
 	"slimchat/internal/shell"
 	"slimchat/internal/store"
 )
@@ -37,11 +36,17 @@ func main() {
 
 	// One instance only: two would fight over the same WhatsApp session.
 	// Demo mode has its own database and profile, so it may run alongside.
+	var showRequests <-chan struct{}
 	if !*demo {
-		name, _ := windows.UTF16PtrFromString("Local\\SlimChat-single-instance")
-		if _, err := windows.CreateMutex(nil, false, name); err == windows.ERROR_ALREADY_EXISTS {
+		inst, err := instance.Acquire("SlimChat-single-instance")
+		if err != nil {
+			log.Fatal(err)
+		}
+		if !inst.Primary {
+			inst.SignalShow() // bring the running copy's window up instead
 			return
 		}
+		showRequests = inst.Show
 	}
 
 	dir := filepath.Join(os.Getenv("LOCALAPPDATA"), "SlimChat")
@@ -116,5 +121,10 @@ func main() {
 			sh.Hide()
 		}()
 	}
+	go func() {
+		for range showRequests {
+			sh.Show()
+		}
+	}()
 	sh.Run()
 }

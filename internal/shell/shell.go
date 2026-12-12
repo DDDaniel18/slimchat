@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	webview2 "github.com/jchv/go-webview2"
+	"golang.org/x/sys/windows"
 )
 
 // Browser arguments that trim WebView2 memory. Applied once per process via
@@ -20,6 +21,12 @@ import (
 // process alone cost ~50MB (measured: demo total 139MB -> 76MB).
 const browserArgs = "--disable-features=msSmartScreenProtection,msEdgeEnhanceTextContrast " +
 	"--disable-background-networking --renderer-process-limit=1 --disable-gpu-shader-disk-cache --disable-gpu"
+
+var (
+	user32                  = windows.NewLazySystemDLL("user32.dll")
+	procShowWindow          = user32.NewProc("ShowWindow")
+	procSetForegroundWindow = user32.NewProc("SetForegroundWindow")
+)
 
 type Shell struct {
 	url      string
@@ -72,8 +79,11 @@ func (s *Shell) Visible() bool {
 // Show creates the window if it is not open, otherwise does nothing.
 func (s *Shell) Show() {
 	s.mu.Lock()
-	if s.wv != nil {
+	if s.wv != nil { // already open: restore it if minimized and bring it forward
+		hwnd := uintptr(s.wv.Window())
 		s.mu.Unlock()
+		procShowWindow.Call(hwnd, 9) // SW_RESTORE
+		procSetForegroundWindow.Call(hwnd)
 		return
 	}
 	s.mu.Unlock()
