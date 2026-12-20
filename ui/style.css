@@ -117,3 +117,7 @@ body { font: 14px "Segoe UI", "Noto Sans Hebrew", sans-serif; background: var(--
 .loc-address, .contact-phone { font-size: 12px; color: var(--muted); unicode-bidi: plaintext; }
 .icon-muted, .icon-pinned { font-size: 12px; opacity: .7; }
 .badge.quiet { background: var(--muted); }
+#attach { border: 0; background: none; font-size: 20px; cursor: pointer; opacity: .75; }
+#attach:hover { opacity: 1; }
+#drop { position: absolute; inset: 0; z-index: 5; display: flex; align-items: center; justify-content: center;
+  background: rgba(0,0,0,.55); color: #fff; font-size: 22px; border: 3px dashed var(--accent); pointer-events: none; }

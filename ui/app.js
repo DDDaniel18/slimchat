@@ -415,6 +415,66 @@ $('composer').addEventListener('submit', async e => {
   }
 });
 
+// ---------- sending files: 📎, drag and drop, paste ----------
+
+// sendFiles posts each file's raw bytes to the local server, which streams
+// it to disk and sends it. The text in the box becomes the caption of a
+// single file.
+async function sendFiles(files) {
+  if (!state.open || !files.length) return;
+  let caption = '';
+  if (files.length === 1 && input.value.trim()) {
+    caption = input.value.trim();
+    input.value = '';
+    autoGrow();
+  }
+  for (const f of files) {
+    if (f.size > 100 * 1024 * 1024) { showToast(`${f.name} is larger than 100 MB`); continue; }
+    const name = f.name || 'pasted.png';
+    const url = `upload?chat=${encodeURIComponent(state.open)}&name=${encodeURIComponent(name)}&caption=${encodeURIComponent(caption)}`;
+    try {
+      const r = await fetch(url, { method: 'POST', body: f });
+      if (!r.ok) showToast(`Could not send ${name}: ${await r.text()}`);
+    } catch (e) {
+      showToast(`Could not send ${name}`);
+    }
+    caption = '';
+  }
+}
+
+$('attach').addEventListener('click', () => $('file').click());
+$('file').addEventListener('change', () => {
+  sendFiles([...$('file').files]);
+  $('file').value = '';
+});
+
+let dragDepth = 0;
+const conv = $('conversation');
+conv.addEventListener('dragenter', e => {
+  if (!state.open || !e.dataTransfer.types.includes('Files')) return;
+  e.preventDefault();
+  dragDepth++;
+  $('drop').hidden = false;
+});
+conv.addEventListener('dragover', e => { if (state.open && e.dataTransfer.types.includes('Files')) e.preventDefault(); });
+conv.addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; $('drop').hidden = true; } });
+conv.addEventListener('drop', e => {
+  e.preventDefault();
+  dragDepth = 0;
+  $('drop').hidden = true;
+  sendFiles([...e.dataTransfer.files]);
+});
+// a file dropped anywhere else must not make the WebView navigate to it
+window.addEventListener('dragover', e => e.preventDefault());
+window.addEventListener('drop', e => e.preventDefault());
+
+input.addEventListener('paste', e => {
+  const files = [...(e.clipboardData?.files || [])];
+  if (!files.length) return;
+  e.preventDefault();
+  sendFiles(files);
+});
+
 // ---------- events from Go ----------
 
 const handlers = {

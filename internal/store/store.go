@@ -397,3 +397,9 @@ func (s *Store) votes(chatJID, pollID string) ([]model.Vote, error) {
 	}
 	return out, rows.Err()
 }
+
+// SetMedia replaces a message's stored media sub-message.
+func (s *Store) SetMedia(chatJID, id string, blob []byte) error {
+	_, err := s.db.Exec(`UPDATE messages SET media = ? WHERE chat_jid = ? AND id = ?`, blob, chatJID, id)
+	return err
+}

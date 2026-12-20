@@ -79,7 +79,11 @@ func main() {
 	media := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		bridge.MediaHandler(eng).ServeHTTP(w, r)
 	})
-	base, err := bridge.NewServer(sub, media)
+	var sink *bridge.UISink // set below, like eng
+	upload := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		bridge.UploadHandler(eng, filepath.Join(dir, "media", "tmp"), sink).ServeHTTP(w, r)
+	})
+	base, err := bridge.NewServer(sub, media, upload)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -90,7 +94,7 @@ func main() {
 		sh.SetDataPath(filepath.Join(os.TempDir(), "slimchat-demo-webview"))
 		sh.SetTitle("SlimChat demo")
 	}
-	sink := bridge.NewUISink(sh)
+	sink = bridge.NewUISink(sh)
 	if *demo {
 		eng = &demoEngine{st: st, sink: sink, notify: sh.Notify}
 		sink.Emit("conn", map[string]string{"state": "online"})

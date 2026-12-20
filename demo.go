@@ -14,6 +14,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"slimchat/internal/model"
@@ -97,11 +98,27 @@ func (d *demoEngine) LocationURL(chat, id string) (string, error) {
 	return "https://www.google.com/maps/search/?api=1&query=32.0853,34.7818", nil
 }
 
+// SendFile "sends" a picked file by showing it as a document/photo at once.
+func (d *demoEngine) SendFile(_ context.Context, chat, path, name, caption string) error {
+	dir := filepath.Join(os.TempDir(), "slimchat-demo-media")
+	os.MkdirAll(dir, 0o755)
+	id := fmt.Sprint("up", time.Now().UnixNano())
+	os.Rename(path, filepath.Join(dir, id))
+	m := model.Message{ID: id, ChatJID: chat, FromMe: true, TS: time.Now().Unix(), Kind: "document",
+		Text: caption, Status: model.StatusSent, Extra: fmt.Sprintf(`{"name":%q}`, name)}
+	d.st.UpsertMessage(m)
+	d.emitMsg(chat, id)
+	return nil
+}
+
 // MediaFile serves generated sample files: a picture for photos and
 // stickers, a beep for voice notes.
 func (d *demoEngine) MediaFile(_ context.Context, chat, id string) (string, string, error) {
 	dir := filepath.Join(os.TempDir(), "slimchat-demo-media")
 	os.MkdirAll(dir, 0o755)
+	if strings.HasPrefix(id, "up") {
+		return filepath.Join(dir, id), "application/octet-stream", nil
+	}
 	switch id {
 	case "f1", "f1b":
 		p := filepath.Join(dir, id+".png")

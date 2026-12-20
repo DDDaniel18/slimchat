@@ -19,7 +19,7 @@ import (
 )
 
 func TestServerRejectsWithoutToken(t *testing.T) {
-	base, err := NewServer(fstest.MapFS{"index.html": {Data: []byte("ok")}}, nil)
+	base, err := NewServer(fstest.MapFS{"index.html": {Data: []byte("ok")}}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,7 +36,7 @@ func TestServerRejectsWithoutToken(t *testing.T) {
 }
 
 func TestServerBindsLoopbackOnly(t *testing.T) {
-	base, _ := NewServer(fstest.MapFS{}, nil)
+	base, _ := NewServer(fstest.MapFS{}, nil, nil)
 	u, _ := url.Parse(base)
 	if u.Hostname() != "127.0.0.1" || len(strings.Trim(u.Path, "/")) != 32 {
 		t.Fatalf("base=%s", base)
@@ -67,8 +67,9 @@ func TestSinkJSONEscaping(t *testing.T) {
 }
 
 type fakeEngine struct {
-	sent  atomic.Int32
-	media string // file MediaFile returns
+	uploaded chan string
+	sent     atomic.Int32
+	media    string // file MediaFile returns
 }
 
 func (f *fakeEngine) React(ctx context.Context, chat, id, emoji string) error     { return nil }
@@ -76,6 +77,11 @@ func (f *fakeEngine) Edit(ctx context.Context, chat, id, text string) error     
 func (f *fakeEngine) Revoke(ctx context.Context, chat, id string) error           { return nil }
 func (f *fakeEngine) Vote(ctx context.Context, chat, id string, o []string) error { return nil }
 func (f *fakeEngine) LocationURL(chat, id string) (string, error)                 { return "", nil }
+func (f *fakeEngine) SendFile(ctx context.Context, chat, path, name, caption string) error {
+	b, _ := os.ReadFile(path)
+	f.uploaded <- name + ":" + caption + ":" + string(b)
+	return nil
+}
 func (f *fakeEngine) MediaFile(ctx context.Context, chat, id string) (string, string, error) {
 	if f.media == "" || id != "m1" {
 		return "", "", errors.New("no media")
@@ -214,5 +220,23 @@ func TestMediaHandlerServesRanges(t *testing.T) {
 	h.ServeHTTP(rec, httptest.NewRequest("GET", "/media?chat=c&id=nope", nil))
 	if rec.Code != 404 {
 		t.Fatalf("missing media: %d", rec.Code)
+	}
+}
+
+func TestUploadStreamsToEngine(t *testing.T) {
+	eng := &fakeEngine{uploaded: make(chan string, 1)}
+	h := UploadHandler(eng, t.TempDir(), nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("POST", "/upload?chat=c&name=..%2F..%2Fa.pdf&caption=%D7%A9%D7%9C%D7%95%D7%9D", strings.NewReader("PDFDATA")))
+	if rec.Code != 202 {
+		t.Fatalf("code %d", rec.Code)
+	}
+	if got := <-eng.uploaded; got != "a.pdf:שלום:PDFDATA" {
+		t.Fatalf("engine got %q", got)
+	}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/upload?chat=c", nil))
+	if rec.Code != 405 {
+		t.Fatalf("GET: %d", rec.Code)
 	}
 }

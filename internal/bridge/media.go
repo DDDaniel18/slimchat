@@ -3,6 +3,7 @@ package bridge
 import (
 	"context"
 	"errors"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -92,3 +93,48 @@ func (a *API) OpenMedia(chat, id string) error {
 	}()
 	return nil
 }
+
+// UploadHandler receives a file to send: POST upload?chat=&name=&caption=
+// with the raw file as the body. The body streams to a temp file (never
+// whole in memory); sending continues in the background and the page sees
+// the message through the usual "msg" and "status" events.
+func UploadHandler(eng Engine, tmpDir string, sink *UISink) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "POST only", http.StatusMethodNotAllowed)
+			return
+		}
+		q := r.URL.Query()
+		chat, name, caption := q.Get("chat"), filepath.Base(q.Get("name")), q.Get("caption")
+		if chat == "" {
+			http.Error(w, "no chat", http.StatusBadRequest)
+			return
+		}
+		os.MkdirAll(tmpDir, 0o755)
+		f, err := os.CreateTemp(tmpDir, "upload-*")
+		if err != nil {
+			http.Error(w, "cannot store", http.StatusInternalServerError)
+			return
+		}
+		n, err := io.Copy(f, http.MaxBytesReader(w, r.Body, maxUpload+1))
+		f.Close()
+		if err != nil || n > maxUpload {
+			os.Remove(f.Name())
+			http.Error(w, "file too large (max 100 MB)", http.StatusRequestEntityTooLarge)
+			return
+		}
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+			defer cancel()
+			if err := eng.SendFile(ctx, chat, f.Name(), name, caption); err != nil {
+				log.Printf("bridge: send file: %v", err)
+				if sink != nil {
+					sink.Emit("toast", map[string]string{"text": "Could not send " + name + ": " + err.Error()})
+				}
+			}
+		}()
+		w.WriteHeader(http.StatusAccepted)
+	})
+}
+
+const maxUpload = 100 << 20
