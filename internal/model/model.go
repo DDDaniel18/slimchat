@@ -37,6 +37,7 @@ type Message struct {
 	QuotedSender string     `json:"quotedSender,omitempty"`
 	QuotedText   string     `json:"quotedText,omitempty"`
 	Reactions    []Reaction `json:"reactions,omitempty"`
+	Votes        []Vote     `json:"votes,omitempty"` // polls only
 	Forwarded    bool       `json:"forwarded"`
 	Edited       bool       `json:"edited"`
 	Revoked      bool       `json:"revoked"`
@@ -49,4 +50,10 @@ type Reaction struct {
 	Sender string `json:"sender"`
 	Emoji  string `json:"emoji"`
 	FromMe bool   `json:"fromMe"`
+}
+
+type Vote struct {
+	Voter   string   `json:"voter"`
+	Options []string `json:"options"`
+	FromMe  bool     `json:"fromMe"`
 }

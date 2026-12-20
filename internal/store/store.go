@@ -4,6 +4,7 @@ package store
 
 import (
 	"database/sql"
+	"encoding/json"
 	"fmt"
 
 	"slimchat/internal/model"
@@ -155,6 +156,13 @@ func (s *Store) MessagesBefore(chatJID string, beforeTS int64, beforeID string, 
 	if err := s.attachReactions(chatJID, out); err != nil {
 		return nil, err
 	}
+	for i := range out {
+		if out[i].Kind == "poll" {
+			if out[i].Votes, err = s.votes(chatJID, out[i].ID); err != nil {
+				return nil, err
+			}
+		}
+	}
 	return out, rows.Err()
 }
 
@@ -205,7 +213,12 @@ func (s *Store) Message(chatJID, id string) (model.Message, error) {
 	if err != nil {
 		return m, err
 	}
-	m.Reactions, err = s.reactions(chatJID, id)
+	if m.Reactions, err = s.reactions(chatJID, id); err != nil {
+		return m, err
+	}
+	if m.Kind == "poll" {
+		m.Votes, err = s.votes(chatJID, id)
+	}
 	return m, err
 }
 
@@ -331,4 +344,35 @@ func (s *Store) RevokeMessage(chatJID, id string) error {
 func (s *Store) SetPreview(jid, preview string) error {
 	_, err := s.db.Exec(`UPDATE chats SET last_preview = ? WHERE jid = ?`, preview, jid)
 	return err
+}
+
+// SetVote records a voter's current choice in a poll (replacing earlier ones).
+func (s *Store) SetVote(chatJID, pollID, voter string, options []string, fromMe bool, ts int64) error {
+	b, err := json.Marshal(options)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(`INSERT INTO poll_votes (chat_jid, poll_id, voter, options, from_me, ts) VALUES (?,?,?,?,?,?)
+		ON CONFLICT (chat_jid, poll_id, voter) DO UPDATE SET options = excluded.options, ts = excluded.ts`,
+		chatJID, pollID, voter, string(b), fromMe, ts)
+	return err
+}
+
+func (s *Store) votes(chatJID, pollID string) ([]model.Vote, error) {
+	rows, err := s.db.Query(`SELECT voter, options, from_me FROM poll_votes WHERE chat_jid = ? AND poll_id = ? ORDER BY ts`, chatJID, pollID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []model.Vote
+	for rows.Next() {
+		var v model.Vote
+		var opts string
+		if err := rows.Scan(&v.Voter, &opts, &v.FromMe); err != nil {
+			return nil, err
+		}
+		json.Unmarshal([]byte(opts), &v.Options)
+		out = append(out, v)
+	}
+	return out, rows.Err()
 }

@@ -4,6 +4,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log"
 	"runtime/debug"
@@ -84,6 +85,10 @@ type Engine struct {
 	active   bool
 
 	media *mediaCache // nil until SetMediaDir
+
+	// decryptVote returns the option hashes of a poll vote (set on connect;
+	// tests replace it).
+	decryptVote func(v *events.Message) ([][]byte, error)
 }
 
 // SetActive reports whether the window is open.
@@ -168,6 +173,13 @@ func (e *Engine) connect(ctx context.Context) error {
 			return types.JID{}, false
 		}
 		return alt, err == nil && !alt.IsEmpty()
+	}
+	e.decryptVote = func(v *events.Message) ([][]byte, error) {
+		pv, err := cli.DecryptPollVote(context.Background(), v)
+		if err != nil {
+			return nil, err
+		}
+		return pv.GetSelectedOptions(), nil
 	}
 	e.presence = func(av bool) error {
 		if !cli.IsConnected() || cli.Store.PushName == "" {
@@ -681,6 +693,10 @@ func (e *Engine) applyModifier(v *events.Message) bool {
 		}
 		return true
 	}
+	if pu := v.Message.GetPollUpdateMessage(); pu != nil {
+		e.applyVote(chat, pu.GetPollCreationMessageKey().GetID(), sender, v)
+		return true
+	}
 	pm := v.Message.GetProtocolMessage()
 	if pm == nil {
 		return false
@@ -731,4 +747,40 @@ func (e *Engine) refreshPreview(chat string) {
 	}
 	e.st.SetPreview(chat, Preview(last[0]))
 	e.emitChat(chat)
+}
+
+// applyVote decrypts a poll vote and records the chosen option names.
+func (e *Engine) applyVote(chat, pollID, sender string, v *events.Message) {
+	if e.decryptVote == nil {
+		return
+	}
+	hashes, err := e.decryptVote(v)
+	if err != nil {
+		log.Printf("engine: poll vote: %v", err)
+		return
+	}
+	poll, err := e.st.Message(chat, pollID)
+	if err != nil || poll.Kind != "poll" {
+		return // a vote on a poll we never stored
+	}
+	var info PollInfo
+	json.Unmarshal([]byte(poll.Extra), &info)
+	byHash := map[string]string{}
+	for _, o := range info.Options {
+		byHash[string(whatsmeow.HashPollOptions([]string{o})[0])] = o
+	}
+	var chosen []string
+	for _, h := range hashes {
+		if o, ok := byHash[string(h)]; ok {
+			chosen = append(chosen, o)
+		}
+	}
+	if v.Info.IsFromMe {
+		sender = "me"
+	}
+	if err := e.st.SetVote(chat, pollID, sender, chosen, v.Info.IsFromMe, v.Info.Timestamp.Unix()); err != nil {
+		log.Printf("engine: poll vote: %v", err)
+		return
+	}
+	e.emitUpdated(chat, pollID)
 }

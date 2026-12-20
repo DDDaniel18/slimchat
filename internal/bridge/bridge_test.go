@@ -71,9 +71,11 @@ type fakeEngine struct {
 	media string // file MediaFile returns
 }
 
-func (f *fakeEngine) React(ctx context.Context, chat, id, emoji string) error { return nil }
-func (f *fakeEngine) Edit(ctx context.Context, chat, id, text string) error   { return nil }
-func (f *fakeEngine) Revoke(ctx context.Context, chat, id string) error       { return nil }
+func (f *fakeEngine) React(ctx context.Context, chat, id, emoji string) error     { return nil }
+func (f *fakeEngine) Edit(ctx context.Context, chat, id, text string) error       { return nil }
+func (f *fakeEngine) Revoke(ctx context.Context, chat, id string) error           { return nil }
+func (f *fakeEngine) Vote(ctx context.Context, chat, id string, o []string) error { return nil }
+func (f *fakeEngine) LocationURL(chat, id string) (string, error)                 { return "", nil }
 func (f *fakeEngine) MediaFile(ctx context.Context, chat, id string) (string, string, error) {
 	if f.media == "" || id != "m1" {
 		return "", "", errors.New("no media")

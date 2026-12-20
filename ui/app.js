@@ -13,6 +13,8 @@ const api = {
   react: (chat, id, emoji) => window.api_React(chat, id, emoji),
   edit: (chat, id, text) => window.api_Edit(chat, id, text),
   revoke: (chat, id) => window.api_Revoke(chat, id),
+  vote: (chat, id, options) => window.api_Vote(chat, id, options),
+  openLocation: (chat, id) => window.api_OpenLocation(chat, id),
 };
 
 // names resolves a JID to a display name from what the page knows.
@@ -239,6 +241,17 @@ $('rows').addEventListener('click', e => {
     case 'view': openViewer(mediaURL(m)); break;
     case 'open': api.openMedia(m.chat, m.id); break;
     case 'jump': jumpTo(target.dataset.target); break;
+    case 'map': api.openLocation(m.chat, m.id); break;
+    case 'vote': {
+      let max = 0;
+      try { max = JSON.parse(m.extra).max || 0; } catch {}
+      const mine = new Set(((m.votes || []).find(v => v.fromMe) || {}).options || []);
+      const o = target.dataset.option;
+      if (mine.has(o)) mine.delete(o);
+      else { if (max === 1) mine.clear(); mine.add(o); }
+      api.vote(m.chat, m.id, [...mine]);
+      break;
+    }
     case 'play': {
       const v = document.createElement('video');
       v.controls = true;

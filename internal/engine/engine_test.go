@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waCommon"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/proto/waHistorySync"
@@ -506,5 +507,48 @@ func TestQuotedSnippetStored(t *testing.T) {
 	m, _ := st.Message(group.String(), "M1")
 	if m.QuotedID != "Q1" || m.QuotedSender != alice.String() || m.QuotedText != "📷 נוף" {
 		t.Fatalf("quote %+v", m)
+	}
+}
+
+func TestPollVotesTallied(t *testing.T) {
+	e, st, _ := newTestEngine(t)
+	poll := evt(group, alice, &waE2E.Message{PollCreationMessageV3: &waE2E.PollCreationMessage{
+		Name:    proto.String("when?"),
+		Options: []*waE2E.PollCreationMessage_Option{{OptionName: proto.String("fri")}, {OptionName: proto.String("sat")}},
+	}})
+	poll.Info.ID = "P1"
+	e.handleEvent(poll)
+	// decryption needs the live client; the test hands back the hashes directly
+	e.decryptVote = func(v *events.Message) ([][]byte, error) {
+		if v.Info.Sender == bob {
+			return whatsmeow.HashPollOptions([]string{"sat"}), nil
+		}
+		return whatsmeow.HashPollOptions([]string{"fri", "sat"}), nil
+	}
+	vote := func(sender types.JID) {
+		ev := evt(group, sender, &waE2E.Message{PollUpdateMessage: &waE2E.PollUpdateMessage{
+			PollCreationMessageKey: &waCommon.MessageKey{RemoteJID: proto.String(group.String()), ID: proto.String("P1")},
+		}})
+		ev.Info.ID = "V-" + sender.User
+		e.handleEvent(ev)
+	}
+	vote(bob)
+	vote(alice)
+	vote(bob) // a second vote replaces the first
+	m, _ := st.Message(group.String(), "P1")
+	if len(m.Votes) != 2 {
+		t.Fatalf("votes %+v", m.Votes)
+	}
+	for _, v := range m.Votes {
+		if v.Voter == bob.String() && (len(v.Options) != 1 || v.Options[0] != "sat") {
+			t.Fatalf("bob %+v", v)
+		}
+		if v.Voter == alice.String() && len(v.Options) != 2 {
+			t.Fatalf("alice %+v", v)
+		}
+	}
+	page, _ := st.MessagesBefore(group.String(), 0, "", 10)
+	if len(page) != 1 || len(page[0].Votes) != 2 {
+		t.Fatalf("page must carry votes: %+v", page)
 	}
 }

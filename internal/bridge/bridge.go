@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"os/exec"
 	"strings"
 	"sync"
 	"time"
@@ -28,6 +29,8 @@ type Engine interface {
 	React(ctx context.Context, chat, id, emoji string) error
 	Edit(ctx context.Context, chat, id, text string) error
 	Revoke(ctx context.Context, chat, id string) error
+	Vote(ctx context.Context, chat, pollID string, options []string) error
+	LocationURL(chat, id string) (string, error)
 }
 
 // Evaler runs JS in the page (shell.Shell); it does nothing while hidden.
@@ -158,6 +161,20 @@ func (a *API) Revoke(chat, id string) error {
 	return a.background("delete", func(c context.Context) error { return a.eng.Revoke(c, chat, id) })
 }
 
+func (a *API) Vote(chat, pollID string, options []string) error {
+	return a.background("vote", func(c context.Context) error { return a.eng.Vote(c, chat, pollID, options) })
+}
+
+// OpenLocation opens a location message on a map in the default browser.
+// The URL is built from the stored coordinates, never taken from the page.
+func (a *API) OpenLocation(chat, id string) error {
+	u, err := a.eng.LocationURL(chat, id)
+	if err != nil {
+		return err
+	}
+	return exec.Command("rundll32", "url.dll,FileProtocolHandler", u).Start()
+}
+
 func (a *API) Pair() error {
 	go func() {
 		if err := a.eng.Pair(context.Background()); err != nil {
@@ -186,5 +203,7 @@ func (a *API) Binds() map[string]any {
 		"api_React":        a.React,
 		"api_Edit":         a.Edit,
 		"api_Revoke":       a.Revoke,
+		"api_Vote":         a.Vote,
+		"api_OpenLocation": a.OpenLocation,
 	}
 }

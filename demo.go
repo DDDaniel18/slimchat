@@ -84,6 +84,15 @@ func (d *demoEngine) Revoke(_ context.Context, chat, id string) error {
 	return nil
 }
 
+func (d *demoEngine) Vote(_ context.Context, chat, id string, options []string) error {
+	d.st.SetVote(chat, id, "me", options, true, time.Now().Unix())
+	d.emitMsg(chat, id)
+	return nil
+}
+func (d *demoEngine) LocationURL(chat, id string) (string, error) {
+	return "https://www.google.com/maps/search/?api=1&query=32.0853,34.7818", nil
+}
+
 // MediaFile serves generated sample files: a picture for photos and
 // stickers, a beep for voice notes.
 func (d *demoEngine) MediaFile(_ context.Context, chat, id string) (string, string, error) {
@@ -184,6 +193,11 @@ func openDemo() (*store.Store, error) {
 	media(family, "f1b", "972500000003@s.whatsapp.net", "Dana", 880, "sticker", "", `{"mime":"image/png","w":512,"h":512}`)
 	media(family, "f1c", "972500000003@s.whatsapp.net", "Dana", 860, "ptt", "", `{"mime":"audio/wav","secs":2}`)
 	media(family, "f1d", "972500000003@s.whatsapp.net", "Dana", 840, "document", "", `{"mime":"application/pdf","name":"חשבונית.pdf","size":48213}`)
+	media(family, "f1f", "972500000004@s.whatsapp.net", "אבא", 810, "poll", "מתי נפגשים?", `{"options":["שישי בערב","שבת בצהריים","ראשון"],"max":1}`)
+	st.SetVote(family, "f1f", "972500000003@s.whatsapp.net", []string{"שישי בערב"}, false, now-800)
+	st.SetVote(family, "f1f", "972500000004@s.whatsapp.net", []string{"שבת בצהריים"}, false, now-790)
+	media(family, "f1g", "972500000003@s.whatsapp.net", "Dana", 805, "location", "", `{"lat":32.0853,"lng":34.7818,"name":"Dizengoff Center","address":"Dizengoff St 50, Tel Aviv"}`)
+	media(family, "f1h", "972500000003@s.whatsapp.net", "Dana", 803, "contact", "", `{"name":"Yossi Levi","phones":["+972 50-000-0002"]}`)
 	media(family, "f1e", "972500000003@s.whatsapp.net", "Dana", 820, "video", "", `{"mime":"video/mp4","w":640,"h":360,"secs":75}`)
 	add(family, "f2", "972500000004@s.whatsapp.net", "אבא", false, 300, "יפה מאוד! when are you back?", "text", true)
 	add(family, "f3", "972500000004@s.whatsapp.net", "אבא", false, 120, "<b>not bold</b> <img src=x onerror=alert(1)>", "text", true)

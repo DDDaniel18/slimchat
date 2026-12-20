@@ -153,3 +153,27 @@ test('deleted and edited messages', () => {
   const ed = renderMessage(fakeDoc, { ...base, edited: true }, {});
   assert.equal(ed.find('edited').textContent, 'edited');
 });
+
+test('poll shows options with counts and my choice', () => {
+  const m = { ...base, kind: 'poll', text: 'מתי?', extra: '{"options":["שישי","שבת"],"max":1}',
+    votes: [{ voter: 'a', options: ['שישי'] }, { voter: 'b', options: ['שישי'] }, { voter: 'me', options: ['שבת'], fromMe: true }] };
+  const el = renderMessage(fakeDoc, m, {});
+  assert.equal(el.find('poll-title').textContent, 'מתי?');
+  const opts = el.all().filter(e => e.classList.contains('poll-option'));
+  assert.equal(opts.length, 2);
+  assert.equal(opts[0].dataset.action, 'vote');
+  assert.equal(opts[0].dataset.option, 'שישי');
+  assert.equal(opts[0].find('poll-count').textContent, '2');
+  assert.ok(opts[1].classList.contains('chosen'));
+  assert.equal(opts[0].find('poll-bar').style.width, '67%');
+  assert.equal(el.find('poll-hint').textContent, 'Select one');
+});
+
+test('location and contact', () => {
+  const loc = renderMessage(fakeDoc, { ...base, kind: 'location', text: '', extra: '{"lat":1,"lng":2,"name":"Dizengoff","address":"Tel Aviv"}' }, {});
+  assert.equal(loc.find('media-location').dataset.action, 'map');
+  assert.equal(loc.find('loc-name').textContent, 'Dizengoff');
+  const ct = renderMessage(fakeDoc, { ...base, kind: 'contact', text: '', extra: '{"name":"Yossi","phones":["+972 50"]}' }, {});
+  assert.equal(ct.find('contact-name').textContent, 'Yossi');
+  assert.equal(ct.find('contact-phone').textContent, '+972 50');
+});

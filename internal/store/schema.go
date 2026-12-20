@@ -43,4 +43,13 @@ var migrations = []string{
 	`ALTER TABLE messages ADD COLUMN quoted_sender TEXT NOT NULL DEFAULT '';
 	ALTER TABLE messages ADD COLUMN quoted_text TEXT NOT NULL DEFAULT '';
 	ALTER TABLE reactions ADD COLUMN from_me INTEGER NOT NULL DEFAULT 0;`,
+	`CREATE TABLE poll_votes (
+		chat_jid TEXT NOT NULL,
+		poll_id  TEXT NOT NULL,
+		voter    TEXT NOT NULL,
+		options  TEXT NOT NULL,
+		from_me  INTEGER NOT NULL DEFAULT 0,
+		ts       INTEGER NOT NULL,
+		PRIMARY KEY (chat_jid, poll_id, voter)
+	);`,
 }

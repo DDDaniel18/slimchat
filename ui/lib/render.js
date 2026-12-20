@@ -66,7 +66,7 @@ export function formatSize(bytes) {
   return (bytes / 1024 / 1024).toFixed(1) + ' MB';
 }
 
-const MEDIA_KINDS = new Set(['image', 'video', 'sticker', 'ptt', 'audio', 'document']);
+const MEDIA_KINDS = new Set(['image', 'video', 'sticker', 'ptt', 'audio', 'document', 'poll', 'location', 'contact']);
 
 // renderMedia builds the media part of a message. The full file is only
 // fetched by the browser when an element with src is on screen (images are
@@ -116,6 +116,56 @@ function renderMedia(doc, msg, x, mediaURL) {
       a.preload = 'none';
       a.src = url;
       return a;
+    }
+    case 'poll': {
+      const box = el(doc, 'div', 'media-poll', undefined, true); // lays out by the title's direction
+      box.append(el(doc, 'div', 'poll-title', msg.text, true));
+      box.append(el(doc, 'div', 'poll-hint', x.max === 1 ? 'Select one' : 'Select one or more'));
+      const votes = msg.votes || [];
+      const count = o => votes.filter(v => (v.options || []).includes(o)).length;
+      const total = Math.max(1, votes.filter(v => (v.options || []).length).length);
+      const mine = new Set((votes.find(v => v.fromMe) || {}).options || []);
+      for (const o of x.options || []) {
+        const row = el(doc, 'div', 'poll-option');
+        if (mine.has(o)) row.classList.add('chosen');
+        row.dataset.action = 'vote';
+        row.dataset.option = o;
+        const line = el(doc, 'div', 'poll-line');
+        line.append(el(doc, 'span', 'poll-check', mine.has(o) ? '●' : '○'),
+                    el(doc, 'span', 'poll-name', o, true),
+                    el(doc, 'span', 'poll-count', String(count(o))));
+        const bar = el(doc, 'div', 'poll-bar');
+        bar.style.width = Math.round(count(o) * 100 / total) + '%';
+        row.append(line, bar);
+        box.append(row);
+      }
+      return box;
+    }
+    case 'location': {
+      const box = el(doc, 'div', 'media-location');
+      box.dataset.action = 'map';
+      if (x.thumb) {
+        const img = el(doc, 'img', 'loc-thumb');
+        img.src = x.thumb;
+        img.alt = '';
+        box.append(img);
+      } else {
+        box.append(el(doc, 'div', 'loc-pin', '📍'));
+      }
+      const info = el(doc, 'div', 'loc-info');
+      info.append(el(doc, 'div', 'loc-name', x.live ? 'Live location' : (x.name || 'Location'), true));
+      if (x.address) info.append(el(doc, 'div', 'loc-address', x.address, true));
+      box.append(info);
+      return box;
+    }
+    case 'contact': {
+      const box = el(doc, 'div', 'media-contact');
+      box.append(el(doc, 'span', 'contact-icon', '👤'));
+      const info = el(doc, 'div');
+      info.append(el(doc, 'div', 'contact-name', x.name || 'Contact', true));
+      for (const p of x.phones || []) info.append(el(doc, 'div', 'contact-phone', p));
+      box.append(info);
+      return box;
     }
     case 'document': {
       const box = el(doc, 'div', 'media-doc');
@@ -171,7 +221,7 @@ export function renderMessage(doc, msg, { isGroup = false, now = Date.now(), med
     if (msg.kind === 'sticker') box.classList.add('bare');
     box.append(renderMedia(doc, msg, extraOf(msg), mediaURL));
   }
-  if (msg.text || !MEDIA_KINDS.has(msg.kind)) {
+  if ((msg.text && msg.kind !== 'poll') || !MEDIA_KINDS.has(msg.kind)) {
     const text = el(doc, 'div', 'text', msg.text, true);
     if (msg.kind === 'unsupported') text.classList.add('placeholder');
     box.append(text);

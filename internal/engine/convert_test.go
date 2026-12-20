@@ -51,7 +51,6 @@ func TestConvertExtendedTextWithQuote(t *testing.T) {
 
 func TestConvertUnsupportedKinds(t *testing.T) {
 	cases := map[string]*waE2E.Message{
-		"[poll]":    {PollCreationMessage: &waE2E.PollCreationMessage{}},
 		"[message]": {},
 	}
 	for want, msg := range cases {
@@ -148,5 +147,37 @@ func TestPreviewLabels(t *testing.T) {
 		if got := Preview(m); got != want {
 			t.Errorf("Preview(%+v) = %q, want %q", m, got, want)
 		}
+	}
+}
+
+func TestConvertLocationContactPoll(t *testing.T) {
+	loc := FromMessageEvent(evt(alice, alice, &waE2E.Message{LocationMessage: &waE2E.LocationMessage{
+		DegreesLatitude: proto.Float64(32.0853), DegreesLongitude: proto.Float64(34.7818), Name: proto.String("תל אביב"),
+	}}))
+	var li LocationInfo
+	json.Unmarshal([]byte(loc.Extra), &li)
+	if loc.Kind != "location" || li.Lat != 32.0853 || li.Lng != 34.7818 || li.Name != "תל אביב" {
+		t.Fatalf("location %+v %+v", loc, li)
+	}
+
+	vc := "BEGIN:VCARD\nVERSION:3.0\nFN:Dana Cohen\nTEL;type=CELL;waid=972500000003:+972 50-000-0003\nEND:VCARD"
+	ct := FromMessageEvent(evt(alice, alice, &waE2E.Message{ContactMessage: &waE2E.ContactMessage{DisplayName: proto.String("Dana"), Vcard: proto.String(vc)}}))
+	var ci ContactInfo
+	json.Unmarshal([]byte(ct.Extra), &ci)
+	if ct.Kind != "contact" || ci.Name != "Dana" || len(ci.Phones) != 1 || ci.Phones[0] != "+972 50-000-0003" {
+		t.Fatalf("contact %+v %+v", ct, ci)
+	}
+
+	poll := FromMessageEvent(evt(alice, alice, &waE2E.Message{PollCreationMessageV3: &waE2E.PollCreationMessage{
+		Name: proto.String("מתי נפגשים?"), SelectableOptionsCount: proto.Uint32(1),
+		Options: []*waE2E.PollCreationMessage_Option{{OptionName: proto.String("שישי")}, {OptionName: proto.String("שבת")}},
+	}}))
+	var pi PollInfo
+	json.Unmarshal([]byte(poll.Extra), &pi)
+	if poll.Kind != "poll" || poll.Text != "מתי נפגשים?" || len(pi.Options) != 2 || pi.Options[1] != "שבת" || pi.Max != 1 {
+		t.Fatalf("poll %+v %+v", poll, pi)
+	}
+	if Preview(poll) != "📊 מתי נפגשים?" || Preview(loc) != "📍 תל אביב" || Preview(ct) != "👤 Dana" {
+		t.Fatalf("previews %q %q %q", Preview(poll), Preview(loc), Preview(ct))
 	}
 }

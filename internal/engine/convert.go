@@ -98,6 +98,93 @@ func setContext(m *model.Message, ci *waE2E.ContextInfo) {
 	}
 }
 
+type LocationInfo struct {
+	Lat     float64 `json:"lat"`
+	Lng     float64 `json:"lng"`
+	Name    string  `json:"name,omitempty"`
+	Address string  `json:"address,omitempty"`
+	Thumb   string  `json:"thumb,omitempty"`
+	Live    bool    `json:"live,omitempty"`
+}
+
+type ContactInfo struct {
+	Name   string   `json:"name"`
+	Phones []string `json:"phones,omitempty"`
+}
+
+type PollInfo struct {
+	Options []string `json:"options"`
+	Max     int      `json:"max"` // how many options one voter may pick (0 = any)
+}
+
+// vcardPhones pulls the TEL values out of a vCard.
+func vcardPhones(vc string) []string {
+	var out []string
+	for _, line := range strings.Split(strings.ReplaceAll(vc, "\r\n", "\n"), "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(strings.ToUpper(line), "TEL") {
+			continue
+		}
+		if _, v, ok := strings.Cut(line, ":"); ok && v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// fillRich handles locations, shared contacts and polls.
+func fillRich(m *model.Message, msg *waE2E.Message) bool {
+	var extra any
+	switch {
+	case msg.GetLocationMessage() != nil:
+		x := msg.GetLocationMessage()
+		m.Kind = "location"
+		extra = LocationInfo{Lat: x.GetDegreesLatitude(), Lng: x.GetDegreesLongitude(), Name: x.GetName(), Address: x.GetAddress(), Thumb: thumbURL(x.GetJPEGThumbnail())}
+		setContext(m, x.GetContextInfo())
+	case msg.GetLiveLocationMessage() != nil:
+		x := msg.GetLiveLocationMessage()
+		m.Kind, m.Text = "location", x.GetCaption()
+		extra = LocationInfo{Lat: x.GetDegreesLatitude(), Lng: x.GetDegreesLongitude(), Thumb: thumbURL(x.GetJPEGThumbnail()), Live: true}
+		setContext(m, x.GetContextInfo())
+	case msg.GetContactMessage() != nil:
+		x := msg.GetContactMessage()
+		m.Kind = "contact"
+		extra = ContactInfo{Name: x.GetDisplayName(), Phones: vcardPhones(x.GetVcard())}
+		setContext(m, x.GetContextInfo())
+	case msg.GetContactsArrayMessage() != nil:
+		x := msg.GetContactsArrayMessage()
+		m.Kind = "contact"
+		ci := ContactInfo{Name: x.GetDisplayName()}
+		for _, c := range x.GetContacts() {
+			ci.Phones = append(ci.Phones, vcardPhones(c.GetVcard())...)
+		}
+		extra = ci
+		setContext(m, x.GetContextInfo())
+	default:
+		p := msg.GetPollCreationMessage()
+		if p == nil {
+			p = msg.GetPollCreationMessageV2()
+		}
+		if p == nil {
+			p = msg.GetPollCreationMessageV3()
+		}
+		if p == nil {
+			return false
+		}
+		m.Kind, m.Text = "poll", p.GetName()
+		pi := PollInfo{Max: int(p.GetSelectableOptionsCount())}
+		for _, o := range p.GetOptions() {
+			pi.Options = append(pi.Options, o.GetOptionName())
+		}
+		extra = pi
+		setContext(m, p.GetContextInfo())
+	}
+	if b, err := json.Marshal(extra); err == nil {
+		m.Extra = string(b)
+	}
+	return true
+}
+
 // downloadable returns the media part of a stored Media blob.
 func downloadable(msg *waE2E.Message) whatsmeow.DownloadableMessage {
 	switch {
@@ -199,7 +286,7 @@ func fillContent(m *model.Message, msg *waE2E.Message) {
 		setContext(m, x.GetContextInfo())
 		return
 	}
-	if fillMedia(m, msg) {
+	if fillMedia(m, msg) || fillRich(m, msg) {
 		return
 	}
 	m.Kind = "unsupported"
@@ -252,6 +339,22 @@ func Preview(m model.Message) string {
 		label = "🎵 Audio"
 	case "sticker":
 		label = "Sticker"
+	case "poll":
+		label = "📊 Poll"
+	case "location":
+		var x LocationInfo
+		json.Unmarshal([]byte(m.Extra), &x)
+		label = "📍 Location"
+		if x.Name != "" {
+			label = "📍 " + x.Name
+		}
+		if x.Live {
+			label = "📍 Live location"
+		}
+	case "contact":
+		var x ContactInfo
+		json.Unmarshal([]byte(m.Extra), &x)
+		label = "👤 " + x.Name
 	case "document":
 		var x MediaInfo
 		json.Unmarshal([]byte(m.Extra), &x)
@@ -261,7 +364,7 @@ func Preview(m model.Message) string {
 		}
 	}
 	if label != "" {
-		if m.Text == "" || m.Kind == "document" {
+		if m.Text == "" || m.Kind == "document" || m.Kind == "contact" || (m.Kind == "location" && m.Text == "") {
 			return label
 		}
 		label = strings.Fields(label)[0] + " " // caption after the icon
