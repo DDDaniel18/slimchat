@@ -217,6 +217,27 @@ func (d *demoEngine) DeleteForMe(_ context.Context, chat, id string) error {
 	return nil
 }
 
+func (d *demoEngine) ChatAction(_ context.Context, chat, action string) error {
+	switch action {
+	case "pin", "unpin":
+		d.st.SetPinned(chat, action == "pin")
+	case "mute", "unmute":
+		until := int64(0)
+		if action == "mute" {
+			until = -1
+		}
+		d.st.SetMuted(chat, until)
+	case "archive", "unarchive":
+		d.st.SetArchived(chat, action == "archive")
+	case "unread":
+		d.st.SetUnread(chat, 1)
+	}
+	if c, err := d.st.Chat(chat); err == nil {
+		d.sink.Emit("chat", c)
+	}
+	return nil
+}
+
 // MediaFile serves generated sample files: a picture for photos and
 // stickers, a beep for voice notes.
 func (d *demoEngine) MediaFile(_ context.Context, chat, id string) (string, string, error) {

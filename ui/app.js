@@ -87,14 +87,25 @@ function sortedChats() {
   return [...state.chats.values()].sort((a, b) => (b.pinned - a.pinned) || (b.lastTS - a.lastTS));
 }
 
+let showArchived = false;
+
 function renderChatList() {
   const q = $('search').value.trim().toLowerCase();
   const list = $('chat-list');
   const now = Date.now();
   const frag = document.createDocumentFragment();
   let shown = 0;
+  const archived = [...state.chats.values()].filter(c => c.archived);
+  if (showArchived || archived.length) {
+    const head = document.createElement('div');
+    head.className = 'archived-row';
+    const unread = archived.filter(c => c.unread > 0).length;
+    head.textContent = showArchived ? '← Back to chats' : `🗄 Archived${unread ? ` · ${unread}` : ''}`;
+    head.onclick = () => { showArchived = !showArchived; listLimit = 40; renderChatList(); list.scrollTop = 0; };
+    frag.appendChild(head);
+  }
   for (const c of sortedChats()) {
-    if (c.archived) continue;
+    if (!q && !!c.archived !== showArchived) continue;
     if (q && !displayName(c).toLowerCase().includes(q)) continue;
     if (++shown > listLimit) break; // more rows come as the list scrolls
     const row = renderChatRow(document, c, now, typingLabel(c.jid, c.isGroup), avatarURL);
@@ -116,6 +127,20 @@ $('chat-list').addEventListener('scroll', () => {
 }, { passive: true });
 
 $('search').addEventListener('input', renderChatList);
+
+$('chat-list').addEventListener('contextmenu', e => {
+  const row = e.target.closest('.chat-row');
+  const c = row && state.chats.get(row.dataset.jid);
+  if (!c) return;
+  e.preventDefault();
+  const act = a => () => window.api_ChatAction(c.jid, a);
+  showMenu([
+    [c.archived ? 'Unarchive chat' : 'Archive chat', act(c.archived ? 'unarchive' : 'archive')],
+    [c.muted ? 'Unmute notifications' : 'Mute notifications', act(c.muted ? 'unmute' : 'mute')],
+    [c.pinned ? 'Unpin chat' : 'Pin chat', act(c.pinned ? 'unpin' : 'pin')],
+    c.unread > 0 ? ['Mark as read', () => api.markRead(c.jid)] : ['Mark as unread', act('unread')],
+  ], e.clientX, e.clientY);
+});
 $('chat-list').addEventListener('click', e => {
   const row = e.target.closest('.chat-row');
   if (row) openChat(row.dataset.jid);
@@ -357,6 +382,11 @@ function openMenu(m, x, y) {
     if (m.fromMe && Date.now() / 1000 - m.ts < REVOKE_WINDOW) items.push(['Delete for everyone', () => { if (confirm('Delete this message for everyone?')) api.revoke(m.chat, m.id); }]);
   }
   items.push(['Delete for me', () => { if (confirm('Delete this message for you?')) window.api_DeleteForMe(m.chat, m.id); }]);
+  showMenu(items, x, y);
+}
+
+function showMenu(items, x, y) {
+  const menu = $('menu');
   if (!items.length) return;
   menu.replaceChildren(...items.map(it => {
     if (!Array.isArray(it)) return it;

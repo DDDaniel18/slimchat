@@ -318,3 +318,53 @@ func (e *Engine) removeMessage(chat, id string) {
 	e.sink.Emit("removed", map[string]any{"chat": chat, "id": id})
 	e.refreshPreview(chat)
 }
+
+// ChatAction changes a chat's settings here and on my other devices:
+// "pin", "unpin", "mute" (forever), "unmute", "archive", "unarchive",
+// "unread" (mark as unread).
+func (e *Engine) ChatAction(ctx context.Context, chat, action string) error {
+	j, err := types.ParseJID(chat)
+	if err != nil {
+		return err
+	}
+	c, err := e.st.Chat(chat)
+	if err != nil {
+		return err
+	}
+	var patch appstate.PatchInfo
+	switch action {
+	case "pin", "unpin":
+		patch = appstate.BuildPin(j, action == "pin")
+		err = e.st.SetPinned(chat, action == "pin")
+	case "mute", "unmute":
+		patch = appstate.BuildMute(j, action == "mute", 0)
+		until := int64(0)
+		if action == "mute" {
+			until = -1
+		}
+		err = e.st.SetMuted(chat, until)
+	case "archive", "unarchive":
+		patch = appstate.BuildArchive(j, action == "archive", time.Unix(c.LastTS, 0), nil)
+		err = e.st.SetArchived(chat, action == "archive")
+	case "unread":
+		patch = appstate.BuildMarkChatAsRead(j, false, time.Unix(c.LastTS, 0), nil)
+		if c.Unread == 0 {
+			err = e.st.SetUnread(chat, 1)
+		}
+	default:
+		return errors.New("unknown chat action " + action)
+	}
+	if err != nil {
+		return err
+	}
+	e.emitChat(chat)
+	e.mu.Lock()
+	cli := e.cli
+	e.mu.Unlock()
+	if cli != nil {
+		if err := cli.SendAppState(ctx, patch); err != nil {
+			log.Printf("engine: chat %s sync: %v", action, err)
+		}
+	}
+	return nil
+}

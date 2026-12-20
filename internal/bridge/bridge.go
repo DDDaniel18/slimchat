@@ -38,6 +38,7 @@ type Engine interface {
 	Typing(ctx context.Context, chat string, typing bool) error
 	Forward(ctx context.Context, fromChat, id, toChat string) error
 	DeleteForMe(ctx context.Context, chat, id string) error
+	ChatAction(ctx context.Context, chat, action string) error
 	Avatar(ctx context.Context, jid string, big bool) (string, error)
 	ChatInfo(ctx context.Context, jid string) (model.Info, error)
 }
@@ -245,6 +246,10 @@ func (a *API) DeleteForMe(chat, id string) error {
 	return a.background("delete", func(c context.Context) error { return a.eng.DeleteForMe(c, chat, id) })
 }
 
+func (a *API) ChatAction(chat, action string) error {
+	return a.background("chat", func(c context.Context) error { return a.eng.ChatAction(c, chat, action) })
+}
+
 func (a *API) Pair() error {
 	go func() {
 		if err := a.eng.Pair(context.Background()); err != nil {
@@ -279,6 +284,7 @@ func (a *API) Binds() map[string]any {
 		"api_Forward":      a.Forward,
 		"api_ChatInfo":     a.ChatInfo,
 		"api_DeleteForMe":  a.DeleteForMe,
+		"api_ChatAction":   a.ChatAction,
 		"api_Typing":       a.Typing,
 		"api_OpenLocation": a.OpenLocation,
 	}

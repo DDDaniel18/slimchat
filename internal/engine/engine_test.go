@@ -629,3 +629,26 @@ func TestMentionsResolved(t *testing.T) {
 		t.Fatalf("extra %q", m.Extra)
 	}
 }
+
+func TestChatActionsUpdateStore(t *testing.T) {
+	e, st, sink := newTestEngine(t)
+	e.handleEvent(textEvt("A", 100))
+	for _, a := range []string{"pin", "mute", "archive", "unread"} {
+		if err := e.ChatAction(context.Background(), alice.String(), a); err != nil {
+			t.Fatalf("%s: %v", a, err)
+		}
+	}
+	c, _ := st.Chat(alice.String())
+	if !c.Pinned || !c.Muted || !c.Archived || c.Unread == 0 {
+		t.Fatalf("chat %+v", c)
+	}
+	if _, ok := sink.last["chat"]; !ok {
+		t.Fatal("no chat event")
+	}
+	e.ChatAction(context.Background(), alice.String(), "unpin")
+	e.ChatAction(context.Background(), alice.String(), "unmute")
+	e.ChatAction(context.Background(), alice.String(), "unarchive")
+	if c, _ = st.Chat(alice.String()); c.Pinned || c.Muted || c.Archived {
+		t.Fatalf("chat %+v", c)
+	}
+}
