@@ -264,17 +264,54 @@ func TestArchiveEvent(t *testing.T) {
 	}
 }
 
-// After app-state sync, every chat takes its archived flag from the phone's
-// chat settings.
-func TestSyncArchivedFromSettings(t *testing.T) {
+// After app-state sync, every chat takes its archived, pinned and muted
+// state from the phone's chat settings.
+func TestSyncSettings(t *testing.T) {
 	e, st, _ := newTestEngine(t)
 	e.handleEvent(textEvt("A", 100))
 	st.BumpChat(bob.String(), 50, "x", false)
-	e.syncArchived(func(jid string) bool { return jid == alice.String() })
+	future := time.Now().Add(time.Hour)
+	e.syncSettings(func(jid string) (types.LocalChatSettings, bool) {
+		if jid == alice.String() {
+			return types.LocalChatSettings{Found: true, Archived: true}, true
+		}
+		return types.LocalChatSettings{Found: true, Pinned: true, MutedUntil: future}, true
+	})
 	a, _ := st.Chat(alice.String())
 	b, _ := st.Chat(bob.String())
-	if !a.Archived || b.Archived {
-		t.Fatalf("alice=%v bob=%v", a.Archived, b.Archived)
+	if !a.Archived || b.Archived || a.Pinned || !b.Pinned || a.Muted || !b.Muted {
+		t.Fatalf("alice=%+v bob=%+v", a, b)
+	}
+}
+
+func TestPinAndMuteEvents(t *testing.T) {
+	e, st, _ := newTestEngine(t)
+	e.handleEvent(textEvt("A", 100))
+	e.handleEvent(&events.Pin{JID: alice, Action: &waSyncAction.PinAction{Pinned: proto.Bool(true)}})
+	e.handleEvent(&events.Mute{JID: alice, Action: &waSyncAction.MuteAction{Muted: proto.Bool(true), MuteEndTimestamp: proto.Int64(-1)}})
+	c, _ := st.Chat(alice.String())
+	if !c.Pinned || !c.Muted {
+		t.Fatalf("after pin+mute forever: %+v", c)
+	}
+	e.handleEvent(&events.Mute{JID: alice, Action: &waSyncAction.MuteAction{Muted: proto.Bool(true), MuteEndTimestamp: proto.Int64(time.Now().Add(-time.Minute).UnixMilli())}})
+	if c, _ := st.Chat(alice.String()); c.Muted {
+		t.Fatal("a mute that already ended must not count")
+	}
+}
+
+// New messages from others raise a notification, unless the chat is muted
+// or the message is old (the backlog after being offline).
+func TestNotifyIncoming(t *testing.T) {
+	e, st, _ := newTestEngine(t)
+	var got []string
+	e.OnIncoming = func(c model.Chat, m model.Message) { got = append(got, m.ID) }
+	now := time.Now().Unix()
+	e.handleEvent(textEvt("fresh", now))
+	e.handleEvent(textEvt("old", now-3600))
+	st.SetMuted(alice.String(), -1)
+	e.handleEvent(textEvt("muted", now))
+	if len(got) != 1 || got[0] != "fresh" {
+		t.Fatalf("notified %v", got)
 	}
 }
 

@@ -18,6 +18,7 @@ import (
 	"slimchat/internal/bridge"
 	"slimchat/internal/engine"
 	"slimchat/internal/instance"
+	"slimchat/internal/model"
 	"slimchat/internal/shell"
 	"slimchat/internal/store"
 )
@@ -91,7 +92,7 @@ func main() {
 	}
 	sink := bridge.NewUISink(sh)
 	if *demo {
-		eng = &demoEngine{st: st, sink: sink}
+		eng = &demoEngine{st: st, sink: sink, notify: sh.Notify}
 		sink.Emit("conn", map[string]string{"state": "online"})
 	} else {
 		real, err := engine.New(st, sink)
@@ -99,6 +100,17 @@ func main() {
 			log.Fatal(err)
 		}
 		real.SetMediaDir(filepath.Join(dir, "media"))
+		real.OnIncoming = func(c model.Chat, m model.Message) {
+			title := c.Name
+			body := engine.Preview(m)
+			if c.IsGroup && m.SenderName != "" {
+				body = m.SenderName + ": " + body
+			}
+			if title == "" {
+				title = "SlimChat"
+			}
+			sh.Notify(title, body)
+		}
 		eng = real
 		sh.OnShow(func() { real.SetActive(true) })
 		sh.OnHide(func() { real.SetActive(false) })

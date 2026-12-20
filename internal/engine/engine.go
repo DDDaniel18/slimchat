@@ -86,6 +86,10 @@ type Engine struct {
 
 	media *mediaCache // nil until SetMediaDir
 
+	// OnIncoming, if set, is called for each new live message from someone
+	// else in a chat that is not muted (for notifications).
+	OnIncoming func(chat model.Chat, m model.Message)
+
 	// decryptVote returns the option hashes of a poll vote (set on connect;
 	// tests replace it).
 	decryptVote func(v *events.Message) ([][]byte, error)
@@ -287,6 +291,23 @@ func (e *Engine) handleEvent(evt any) {
 			e.st.SetUnread(jid, 1)
 		}
 		e.emitChat(jid)
+	case *events.Pin:
+		jid := e.chatKey(v.JID)
+		if err := e.st.SetPinned(jid, v.Action.GetPinned()); err == nil {
+			e.emitChat(jid)
+		}
+	case *events.Mute:
+		jid := e.chatKey(v.JID)
+		var until int64
+		if v.Action.GetMuted() {
+			until = -1
+			if end := v.Action.GetMuteEndTimestamp(); end > 0 {
+				until = end / 1000 // milliseconds
+			}
+		}
+		if err := e.st.SetMuted(jid, until); err == nil {
+			e.emitChat(jid)
+		}
 	case *events.Archive:
 		jid := e.chatKey(v.JID)
 		if err := e.st.SetArchived(jid, v.Action.GetArchived()); err == nil {
@@ -314,13 +335,13 @@ func (e *Engine) syncLocal() {
 		cli := e.cli
 		e.mu.Unlock()
 		if cli != nil {
-			e.syncArchived(func(jid string) bool {
+			e.syncSettings(func(jid string) (types.LocalChatSettings, bool) {
 				j, err := types.ParseJID(jid)
 				if err != nil {
-					return false
+					return types.LocalChatSettings{}, false
 				}
 				s, err := cli.Store.ChatSettings.GetChatSettings(context.Background(), j)
-				return err == nil && s.Archived
+				return s, err == nil
 			})
 		}
 		e.sink.Emit("chats", map[string]any{})
@@ -345,6 +366,11 @@ func (e *Engine) storeMessage(m model.Message, countUnread, isGroup bool) {
 	// "chat" first: the open chat's mark-read logic needs the new unread count.
 	e.emitChat(m.ChatJID)
 	e.sink.Emit("msg", m)
+	if countUnread && e.OnIncoming != nil && time.Since(time.Unix(m.TS, 0)) < 2*time.Minute {
+		if c, err := e.st.Chat(m.ChatJID); err == nil && !c.Muted && !c.Archived {
+			e.OnIncoming(c, m)
+		}
+	}
 }
 
 func (e *Engine) emitChat(jid string) {
@@ -535,17 +561,37 @@ func (e *Engine) handleHistory(h *events.HistorySync) {
 	debug.FreeOSMemory()                   // history blobs are large; give the memory back now
 }
 
-// syncArchived sets every stored chat's archived flag from the phone's settings.
-func (e *Engine) syncArchived(isArchived func(jid string) bool) {
+// syncSettings applies the phone's archived, pinned and muted state to every
+// stored chat.
+func (e *Engine) syncSettings(get func(jid string) (types.LocalChatSettings, bool)) {
 	chats, err := e.st.ListChats(5000)
 	if err != nil {
 		return
 	}
 	for _, c := range chats {
-		if a := isArchived(c.JID); a != c.Archived {
-			e.st.SetArchived(c.JID, a)
+		s, ok := get(c.JID)
+		if !ok || !s.Found {
+			continue
 		}
+		if s.Archived != c.Archived {
+			e.st.SetArchived(c.JID, s.Archived)
+		}
+		if s.Pinned != c.Pinned {
+			e.st.SetPinned(c.JID, s.Pinned)
+		}
+		e.st.SetMuted(c.JID, muteUntil(s.MutedUntil))
 	}
+}
+
+// muteUntil converts a mute end time to the stored form (-1 forever, 0 none).
+func muteUntil(t time.Time) int64 {
+	switch {
+	case t.IsZero(), t.Unix() == 0:
+		return 0
+	case t.Unix() < 0 || t.Year() > 9000:
+		return -1
+	}
+	return t.Unix()
 }
 
 // relink drops the dead device and starts QR pairing again.

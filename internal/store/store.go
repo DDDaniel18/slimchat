@@ -84,7 +84,7 @@ func (s *Store) UpsertChat(c model.Chat) error {
 		ON CONFLICT (jid) DO UPDATE SET name=excluded.name, last_ts=excluded.last_ts,
 			last_preview=excluded.last_preview, unread=excluded.unread, pinned=excluded.pinned,
 			muted=excluded.muted, archived=excluded.archived, is_group=excluded.is_group`,
-		c.JID, c.Name, c.LastTS, c.LastPreview, c.Unread, c.Pinned, c.Muted, c.Archived, c.IsGroup)
+		c.JID, c.Name, c.LastTS, c.LastPreview, c.Unread, c.Pinned, muteValue(c.Muted), c.Archived, c.IsGroup)
 	return err
 }
 
@@ -105,7 +105,7 @@ func (s *Store) BumpChat(jid string, ts int64, preview string, incUnread bool) e
 }
 
 func (s *Store) ListChats(limit int) ([]model.Chat, error) {
-	rows, err := s.db.Query(`SELECT jid, name, last_ts, last_preview, unread, pinned, muted, archived, is_group
+	rows, err := s.db.Query(`SELECT jid, name, last_ts, last_preview, unread, pinned, (muted = -1 OR muted > CAST(strftime('%s','now') AS INTEGER)), archived, is_group
 		FROM chats ORDER BY pinned DESC, last_ts DESC LIMIT ?`, limit)
 	if err != nil {
 		return nil, err
@@ -181,7 +181,7 @@ func (s *Store) MarkChatRead(jid string) error {
 // Chat returns one chat; sql.ErrNoRows if it does not exist.
 func (s *Store) Chat(jid string) (model.Chat, error) {
 	var c model.Chat
-	err := s.db.QueryRow(`SELECT jid, name, last_ts, last_preview, unread, pinned, muted, archived, is_group
+	err := s.db.QueryRow(`SELECT jid, name, last_ts, last_preview, unread, pinned, (muted = -1 OR muted > CAST(strftime('%s','now') AS INTEGER)), archived, is_group
 		FROM chats WHERE jid = ?`, jid).Scan(&c.JID, &c.Name, &c.LastTS, &c.LastPreview, &c.Unread,
 		&c.Pinned, &c.Muted, &c.Archived, &c.IsGroup)
 	return c, err
@@ -241,6 +241,27 @@ func (s *Store) FailPending() (int64, error) {
 // SetArchived sets a chat's archived flag (from the phone); unknown chats are ignored.
 func (s *Store) SetArchived(jid string, archived bool) error {
 	_, err := s.db.Exec(`UPDATE chats SET archived = ? WHERE jid = ?`, archived, jid)
+	return err
+}
+
+// The muted column holds when the mute ends (unix seconds), -1 for forever,
+// 0 for not muted; Chat.Muted is computed from it at read time.
+func muteValue(muted bool) int64 {
+	if muted {
+		return -1
+	}
+	return 0
+}
+
+// SetMuted sets until when a chat is muted: -1 forever, 0 not muted.
+func (s *Store) SetMuted(jid string, until int64) error {
+	_, err := s.db.Exec(`UPDATE chats SET muted = ? WHERE jid = ?`, until, jid)
+	return err
+}
+
+// SetPinned sets a chat's pinned flag (from the phone).
+func (s *Store) SetPinned(jid string, pinned bool) error {
+	_, err := s.db.Exec(`UPDATE chats SET pinned = ? WHERE jid = ?`, pinned, jid)
 	return err
 }
 

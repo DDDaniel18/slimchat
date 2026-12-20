@@ -21,8 +21,9 @@ import (
 )
 
 type demoEngine struct {
-	st   *store.Store
-	sink interface{ Emit(string, any) }
+	notify func(title, body string)
+	st     *store.Store
+	sink   interface{ Emit(string, any) }
 }
 
 func (d *demoEngine) Paired() bool               { return true }
@@ -59,6 +60,9 @@ func (d *demoEngine) SendText(_ context.Context, chat, text, quoted string) (mod
 			d.sink.Emit("chat", c)
 		}
 		d.sink.Emit("msg", r)
+		if d.notify != nil {
+			d.notify("Demo", "תשובה ארוכה שתופסת כמה שורות")
+		}
 	}()
 	return m, nil
 }
