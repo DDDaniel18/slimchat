@@ -1,4 +1,6 @@
-# SlimChat
+<p align="center"><img src="assets/logo-256.png" width="128" alt="SlimChat logo"></p>
+
+<h1 align="center">SlimChat</h1>
 
 A lightweight WhatsApp client for Windows: a small Go program that links to
 your account as a "linked device", with its UI drawn by the system WebView2
@@ -22,6 +24,9 @@ your account as a "linked device", with its UI drawn by the system WebView2
 
 - Linking by QR code, a chat list with search, and paged history
 - Text messages, replies, reactions, edits and delete for everyone
+- Polls (see results and vote), locations and shared contacts
+- Notifications when the window is not in front. Muted chats stay quiet.
+  Pinned and muted chats follow the phone.
 - Photos, stickers, videos, voice notes and files. Each file downloads the
   first time you view it and is cached on disk.
 - Read state syncs with the phone
@@ -39,6 +44,9 @@ go build -ldflags "-s -w -H windowsgui" -o SlimChat.exe .
 
 Run `SlimChat.exe --demo` to try the UI with sample chats, without linking
 an account.
+
+The logo and icons are drawn by code: `go run ./tools/logo` regenerates
+`assets/` and the tray icon.
 
 ## Tests
 

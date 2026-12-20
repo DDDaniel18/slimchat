@@ -154,3 +154,41 @@ func (s *Shell) Notify(title, body string) {
 	}
 	notes.show(title, body)
 }
+
+var (
+	procLookupIconIdFromDirectoryEx = user32.NewProc("LookupIconIdFromDirectoryEx")
+	procCreateIconFromResourceEx    = user32.NewProc("CreateIconFromResourceEx")
+	procSendMessage                 = user32.NewProc("SendMessageW")
+)
+
+// iconFromICO picks the best image of an ICO file for size px and makes an HICON.
+func iconFromICO(ico []byte, px int) uintptr {
+	if len(ico) < 6 {
+		return 0
+	}
+	off, _, _ := procLookupIconIdFromDirectoryEx.Call(uintptr(unsafe.Pointer(&ico[0])), 1, uintptr(px), uintptr(px), 0)
+	if off == 0 || int(off) >= len(ico) {
+		return 0
+	}
+	// the directory entry for that image says how long it is
+	n := len(ico) - int(off)
+	for i := 0; i < int(ico[4]); i++ {
+		e := ico[6+16*i:]
+		if int(uint32(e[12])|uint32(e[13])<<8|uint32(e[14])<<16|uint32(e[15])<<24) == int(off) {
+			n = int(uint32(e[8]) | uint32(e[9])<<8 | uint32(e[10])<<16 | uint32(e[11])<<24)
+		}
+	}
+	h, _, _ := procCreateIconFromResourceEx.Call(uintptr(unsafe.Pointer(&ico[off])), uintptr(n), 1, 0x00030000, uintptr(px), uintptr(px), 0)
+	return h
+}
+
+// setWindowIcon gives a window the logo in its title bar and taskbar button.
+func setWindowIcon(hwnd uintptr) {
+	const WM_SETICON = 0x0080
+	if big := iconFromICO(trayICO, 48); big != 0 {
+		procSendMessage.Call(hwnd, WM_SETICON, 1, big)
+	}
+	if small := iconFromICO(trayICO, 16); small != 0 {
+		procSendMessage.Call(hwnd, WM_SETICON, 0, small)
+	}
+}

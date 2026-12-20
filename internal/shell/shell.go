@@ -119,6 +119,7 @@ func (s *Shell) Show() {
 				log.Printf("shell: bind %s: %v", name, err)
 			}
 		}
+		setWindowIcon(uintptr(wv.Window()))
 		wv.Navigate(s.url)
 
 		s.mu.Lock()
