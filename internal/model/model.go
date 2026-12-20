@@ -37,4 +37,5 @@ type Message struct {
 	Revoked    bool   `json:"revoked"`
 	Status     int    `json:"status"`
 	Extra      string `json:"extra"` // kind-specific JSON (media/poll/location...)
+	Media      []byte `json:"-"`     // media sub-message (protobuf), for downloading
 }

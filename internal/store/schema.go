@@ -39,4 +39,5 @@ var migrations = []string{
 		ts         INTEGER NOT NULL,
 		PRIMARY KEY (chat_jid, msg_id, sender_jid)
 	);`,
+	`ALTER TABLE messages ADD COLUMN media BLOB;`,
 }

@@ -1,13 +1,111 @@
 package engine
 
 import (
+	"encoding/base64"
+	"encoding/json"
+	"strings"
+
+	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/proto/waHistorySync"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
 
 	"slimchat/internal/model"
+
+	"google.golang.org/protobuf/proto"
 )
+
+// MediaInfo is the Extra JSON of a media message: what the UI needs to lay
+// it out before the file is downloaded.
+type MediaInfo struct {
+	Mime  string `json:"mime,omitempty"`
+	W     int    `json:"w,omitempty"`
+	H     int    `json:"h,omitempty"`
+	Secs  int    `json:"secs,omitempty"`
+	Name  string `json:"name,omitempty"`
+	Size  uint64 `json:"size,omitempty"`
+	Thumb string `json:"thumb,omitempty"` // data: URL of the embedded JPEG thumbnail
+	Anim  bool   `json:"anim,omitempty"`  // animated sticker
+}
+
+func thumbURL(b []byte) string {
+	if len(b) == 0 {
+		return ""
+	}
+	return "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(b)
+}
+
+// fillMedia handles photo, video, audio, voice, sticker and document
+// messages. It keeps only the media sub-message as Media (enough to download
+// the file later) and returns false for anything else.
+func fillMedia(m *model.Message, msg *waE2E.Message) bool {
+	var info MediaInfo
+	keep := &waE2E.Message{}
+	switch {
+	case msg.GetImageMessage() != nil:
+		x := msg.GetImageMessage()
+		m.Kind, m.Text, keep.ImageMessage = "image", x.GetCaption(), x
+		info = MediaInfo{Mime: x.GetMimetype(), W: int(x.GetWidth()), H: int(x.GetHeight()), Size: x.GetFileLength(), Thumb: thumbURL(x.GetJPEGThumbnail())}
+		setContext(m, x.GetContextInfo())
+	case msg.GetVideoMessage() != nil:
+		x := msg.GetVideoMessage()
+		m.Kind, m.Text, keep.VideoMessage = "video", x.GetCaption(), x
+		info = MediaInfo{Mime: x.GetMimetype(), W: int(x.GetWidth()), H: int(x.GetHeight()), Secs: int(x.GetSeconds()), Size: x.GetFileLength(), Thumb: thumbURL(x.GetJPEGThumbnail()), Anim: x.GetGifPlayback()}
+		setContext(m, x.GetContextInfo())
+	case msg.GetAudioMessage() != nil:
+		x := msg.GetAudioMessage()
+		m.Kind, keep.AudioMessage = "audio", x
+		if x.GetPTT() {
+			m.Kind = "ptt"
+		}
+		info = MediaInfo{Mime: x.GetMimetype(), Secs: int(x.GetSeconds()), Size: x.GetFileLength()}
+		setContext(m, x.GetContextInfo())
+	case msg.GetStickerMessage() != nil:
+		x := msg.GetStickerMessage()
+		m.Kind, keep.StickerMessage = "sticker", x
+		info = MediaInfo{Mime: x.GetMimetype(), W: int(x.GetWidth()), H: int(x.GetHeight()), Size: x.GetFileLength(), Anim: x.GetIsAnimated()}
+		setContext(m, x.GetContextInfo())
+	case msg.GetDocumentMessage() != nil:
+		x := msg.GetDocumentMessage()
+		m.Kind, m.Text, keep.DocumentMessage = "document", x.GetCaption(), x
+		info = MediaInfo{Mime: x.GetMimetype(), Name: x.GetFileName(), Size: x.GetFileLength(), Thumb: thumbURL(x.GetJPEGThumbnail())}
+		setContext(m, x.GetContextInfo())
+	default:
+		return false
+	}
+	if b, err := proto.Marshal(keep); err == nil {
+		m.Media = b
+	}
+	if b, err := json.Marshal(info); err == nil {
+		m.Extra = string(b)
+	}
+	return true
+}
+
+func setContext(m *model.Message, ci *waE2E.ContextInfo) {
+	if ci != nil {
+		m.QuotedID = ci.GetStanzaID()
+		m.Forwarded = ci.GetIsForwarded()
+	}
+}
+
+// downloadable returns the media part of a stored Media blob.
+func downloadable(msg *waE2E.Message) whatsmeow.DownloadableMessage {
+	switch {
+	case msg.GetImageMessage() != nil:
+		return msg.GetImageMessage()
+	case msg.GetVideoMessage() != nil:
+		return msg.GetVideoMessage()
+	case msg.GetAudioMessage() != nil:
+		return msg.GetAudioMessage()
+	case msg.GetStickerMessage() != nil:
+		return msg.GetStickerMessage()
+	case msg.GetDocumentMessage() != nil:
+		return msg.GetDocumentMessage()
+	}
+	return nil
+}
 
 // FromMessageEvent turns a whatsmeow message event into a stored message.
 // Kinds M1 cannot render become Kind "unsupported" with a placeholder text.
@@ -90,10 +188,10 @@ func fillContent(m *model.Message, msg *waE2E.Message) {
 	}
 	if x := msg.GetExtendedTextMessage(); x != nil {
 		m.Text = x.GetText()
-		if ci := x.GetContextInfo(); ci != nil {
-			m.QuotedID = ci.GetStanzaID()
-			m.Forwarded = ci.GetIsForwarded()
-		}
+		setContext(m, x.GetContextInfo())
+		return
+	}
+	if fillMedia(m, msg) {
 		return
 	}
 	m.Kind = "unsupported"
@@ -134,9 +232,35 @@ func Preview(m model.Message) string {
 	if m.Revoked {
 		return "message deleted"
 	}
-	r := []rune(m.Text)
+	label := ""
+	switch m.Kind {
+	case "image":
+		label = "📷 Photo"
+	case "video":
+		label = "🎥 Video"
+	case "ptt":
+		label = "🎤 Voice message"
+	case "audio":
+		label = "🎵 Audio"
+	case "sticker":
+		label = "Sticker"
+	case "document":
+		var x MediaInfo
+		json.Unmarshal([]byte(m.Extra), &x)
+		label = "📄 " + x.Name
+		if x.Name == "" {
+			label = "📄 File"
+		}
+	}
+	if label != "" {
+		if m.Text == "" || m.Kind == "document" {
+			return label
+		}
+		label = strings.Fields(label)[0] + " " // caption after the icon
+	}
+	r := []rune(label + m.Text)
 	if len(r) > 80 {
 		return string(r[:80]) + "…"
 	}
-	return m.Text
+	return string(r)
 }

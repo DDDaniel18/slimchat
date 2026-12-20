@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -11,6 +12,8 @@ import (
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
 	"google.golang.org/protobuf/proto"
+
+	"slimchat/internal/model"
 )
 
 var (
@@ -48,9 +51,7 @@ func TestConvertExtendedTextWithQuote(t *testing.T) {
 
 func TestConvertUnsupportedKinds(t *testing.T) {
 	cases := map[string]*waE2E.Message{
-		"[sticker]": {StickerMessage: &waE2E.StickerMessage{}},
 		"[poll]":    {PollCreationMessage: &waE2E.PollCreationMessage{}},
-		"[photo]":   {ImageMessage: &waE2E.ImageMessage{}},
 		"[message]": {},
 	}
 	for want, msg := range cases {
@@ -85,5 +86,67 @@ func TestHistoryConversation(t *testing.T) {
 	got := FromHistory(conv)
 	if len(got) != 2 || got[0].ChatJID != alice.String() || got[0].Text != "old H1" || got[0].SenderJID != alice.String() || !got[1].FromMe {
 		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestConvertMedia(t *testing.T) {
+	thumb := []byte{0xff, 0xd8, 1, 2}
+	cases := []struct {
+		msg              *waE2E.Message
+		kind, text, mime string
+		w, h, secs       int
+		name             string
+	}{
+		{&waE2E.Message{ImageMessage: &waE2E.ImageMessage{Caption: proto.String("כיתוב"), Mimetype: proto.String("image/jpeg"),
+			Width: proto.Uint32(800), Height: proto.Uint32(600), JPEGThumbnail: thumb, DirectPath: proto.String("/p")}},
+			"image", "כיתוב", "image/jpeg", 800, 600, 0, ""},
+		{&waE2E.Message{VideoMessage: &waE2E.VideoMessage{Mimetype: proto.String("video/mp4"), Seconds: proto.Uint32(12),
+			Width: proto.Uint32(320), Height: proto.Uint32(240), DirectPath: proto.String("/p")}},
+			"video", "", "video/mp4", 320, 240, 12, ""},
+		{&waE2E.Message{AudioMessage: &waE2E.AudioMessage{PTT: proto.Bool(true), Seconds: proto.Uint32(7), Mimetype: proto.String("audio/ogg; codecs=opus"), DirectPath: proto.String("/p")}},
+			"ptt", "", "audio/ogg; codecs=opus", 0, 0, 7, ""},
+		{&waE2E.Message{AudioMessage: &waE2E.AudioMessage{Seconds: proto.Uint32(70), Mimetype: proto.String("audio/mpeg"), DirectPath: proto.String("/p")}},
+			"audio", "", "audio/mpeg", 0, 0, 70, ""},
+		{&waE2E.Message{StickerMessage: &waE2E.StickerMessage{Mimetype: proto.String("image/webp"), Width: proto.Uint32(512), Height: proto.Uint32(512), DirectPath: proto.String("/p")}},
+			"sticker", "", "image/webp", 512, 512, 0, ""},
+		{&waE2E.Message{DocumentMessage: &waE2E.DocumentMessage{FileName: proto.String("a.pdf"), Mimetype: proto.String("application/pdf"), FileLength: proto.Uint64(2048), DirectPath: proto.String("/p")}},
+			"document", "", "application/pdf", 0, 0, 0, "a.pdf"},
+	}
+	for _, c := range cases {
+		m := FromMessageEvent(evt(alice, alice, c.msg))
+		if m.Kind != c.kind || m.Text != c.text || len(m.Media) == 0 {
+			t.Errorf("%s: kind=%q text=%q media=%d", c.kind, m.Kind, m.Text, len(m.Media))
+			continue
+		}
+		var x MediaInfo
+		if err := json.Unmarshal([]byte(m.Extra), &x); err != nil {
+			t.Fatalf("%s: extra %q: %v", c.kind, m.Extra, err)
+		}
+		if x.Mime != c.mime || x.W != c.w || x.H != c.h || x.Secs != c.secs || x.Name != c.name {
+			t.Errorf("%s: extra %+v", c.kind, x)
+		}
+		if c.kind == "image" && x.Thumb != "data:image/jpeg;base64,/9gBAg==" {
+			t.Errorf("thumb %q", x.Thumb)
+		}
+		var back waE2E.Message
+		if err := proto.Unmarshal(m.Media, &back); err != nil || downloadable(&back) == nil {
+			t.Errorf("%s: media blob does not give back a downloadable: %v", c.kind, err)
+		}
+	}
+}
+
+func TestPreviewLabels(t *testing.T) {
+	cases := map[string]model.Message{
+		"📷 Photo":         {Kind: "image"},
+		"📷 נוף":           {Kind: "image", Text: "נוף"},
+		"🎤 Voice message": {Kind: "ptt"},
+		"Sticker":         {Kind: "sticker"},
+		"📄 a.pdf":         {Kind: "document", Extra: `{"name":"a.pdf"}`},
+		"🎥 Video":         {Kind: "video"},
+	}
+	for want, m := range cases {
+		if got := Preview(m); got != want {
+			t.Errorf("Preview(%+v) = %q, want %q", m, got, want)
+		}
 	}
 }

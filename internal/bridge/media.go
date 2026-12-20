@@ -1,0 +1,94 @@
+package bridge
+
+import (
+	"context"
+	"errors"
+	"log"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// MediaHandler serves a message's file: GET media?chat=<jid>&id=<msg id>.
+// The file is downloaded on first request; http.ServeContent handles Range,
+// so audio and video can seek.
+func MediaHandler(eng Engine) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
+		defer cancel()
+		path, mimeType, err := eng.MediaFile(ctx, r.URL.Query().Get("chat"), r.URL.Query().Get("id"))
+		if err != nil {
+			log.Printf("bridge: media: %v", err)
+			http.Error(w, "unavailable", http.StatusNotFound)
+			return
+		}
+		f, err := os.Open(path)
+		if err != nil {
+			http.Error(w, "unavailable", http.StatusNotFound)
+			return
+		}
+		defer f.Close()
+		st, err := f.Stat()
+		if err != nil {
+			http.Error(w, "unavailable", http.StatusNotFound)
+			return
+		}
+		if mimeType != "" {
+			w.Header().Set("Content-Type", mimeType)
+		}
+		w.Header().Set("Cache-Control", "private, max-age=86400")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		http.ServeContent(w, r, "", st.ModTime(), f)
+	})
+}
+
+// safeToOpen lists file types opened directly with their default app.
+// Anything else (programs, scripts, shortcuts...) is only shown in its
+// folder, so a file from a stranger never runs on a click.
+var safeToOpen = map[string]bool{
+	".pdf": true, ".txt": true, ".doc": true, ".docx": true, ".xls": true, ".xlsx": true,
+	".ppt": true, ".pptx": true, ".odt": true, ".ods": true, ".csv": true, ".rtf": true,
+	".jpg": true, ".jpeg": true, ".png": true, ".gif": true, ".webp": true, ".heic": true,
+	".mp4": true, ".mov": true, ".mkv": true, ".mp3": true, ".m4a": true, ".ogg": true, ".wav": true,
+	".zip": true,
+}
+
+// openCommand returns how to open path: with its default app if the type is
+// safe, otherwise by selecting it in Explorer.
+func openCommand(path string) (string, []string) {
+	if safeToOpen[strings.ToLower(filepath.Ext(path))] {
+		return "rundll32", []string{"url.dll,FileProtocolHandler", path}
+	}
+	return "explorer", []string{"/select," + path}
+}
+
+// markFromInternet tags a file with the Mark of the Web, so Office opens it
+// in Protected View and SmartScreen checks it like a browser download.
+func markFromInternet(path string) {
+	_ = os.WriteFile(path+":Zone.Identifier", []byte("[ZoneTransfer]\r\nZoneId=3\r\n"), 0o644)
+}
+
+// OpenMedia downloads a message's file if needed and opens it (see openCommand).
+func (a *API) OpenMedia(chat, id string) error {
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		defer cancel()
+		path, _, err := a.eng.MediaFile(ctx, chat, id)
+		if err != nil {
+			if !errors.Is(err, context.Canceled) {
+				log.Printf("bridge: open media: %v", err)
+			}
+			a.sink.Emit("toast", map[string]string{"text": "Could not download the file"})
+			return
+		}
+		markFromInternet(path)
+		name, args := openCommand(path)
+		if err := exec.Command(name, args...).Start(); err != nil {
+			log.Printf("bridge: open media: %v", err)
+		}
+	}()
+	return nil
+}

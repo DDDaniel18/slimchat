@@ -3,8 +3,11 @@ package bridge
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -16,7 +19,7 @@ import (
 )
 
 func TestServerRejectsWithoutToken(t *testing.T) {
-	base, err := NewServer(fstest.MapFS{"index.html": {Data: []byte("ok")}})
+	base, err := NewServer(fstest.MapFS{"index.html": {Data: []byte("ok")}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,7 +36,7 @@ func TestServerRejectsWithoutToken(t *testing.T) {
 }
 
 func TestServerBindsLoopbackOnly(t *testing.T) {
-	base, _ := NewServer(fstest.MapFS{})
+	base, _ := NewServer(fstest.MapFS{}, nil)
 	u, _ := url.Parse(base)
 	if u.Hostname() != "127.0.0.1" || len(strings.Trim(u.Path, "/")) != 32 {
 		t.Fatalf("base=%s", base)
@@ -63,7 +66,17 @@ func TestSinkJSONEscaping(t *testing.T) {
 	}
 }
 
-type fakeEngine struct{ sent atomic.Int32 }
+type fakeEngine struct {
+	sent  atomic.Int32
+	media string // file MediaFile returns
+}
+
+func (f *fakeEngine) MediaFile(ctx context.Context, chat, id string) (string, string, error) {
+	if f.media == "" || id != "m1" {
+		return "", "", errors.New("no media")
+	}
+	return f.media, "audio/ogg; codecs=opus", nil
+}
 
 func (f *fakeEngine) sentCount() int32 { return f.sent.Load() }
 func (f *fakeEngine) SendText(ctx context.Context, chat, text, quotedID string) (model.Message, error) {
@@ -166,5 +179,35 @@ func TestBoundCallsDoNotBlock(t *testing.T) {
 	case <-done:
 	case <-time.After(time.Second):
 		t.Fatal("bound calls blocked on the network")
+	}
+}
+
+func TestOpenCommandNeverRunsPrograms(t *testing.T) {
+	for _, p := range []string{`C:\m\a.exe`, `C:\m\a.JS`, `C:\m\a.lnk`, `C:\m\a.bat`, `C:\m\a.scr`, `C:\m\a.html`, `C:\m\a`} {
+		if name, _ := openCommand(p); name != "explorer" {
+			t.Errorf("%s opened with %s, want explorer /select", p, name)
+		}
+	}
+	if name, _ := openCommand(`C:\m\a.PDF`); name != "rundll32" {
+		t.Errorf("pdf: %s", name)
+	}
+}
+
+func TestMediaHandlerServesRanges(t *testing.T) {
+	p := t.TempDir() + "/a.ogg"
+	os.WriteFile(p, []byte("0123456789"), 0o644)
+	h := MediaHandler(&fakeEngine{media: p})
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest("GET", "/media?chat=c&id=m1", nil)
+	req.Header.Set("Range", "bytes=2-4")
+	h.ServeHTTP(rec, req)
+	if rec.Code != 206 || rec.Body.String() != "234" || rec.Header().Get("Content-Type") != "audio/ogg; codecs=opus" {
+		t.Fatalf("code=%d body=%q type=%q", rec.Code, rec.Body.String(), rec.Header().Get("Content-Type"))
+	}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/media?chat=c&id=nope", nil))
+	if rec.Code != 404 {
+		t.Fatalf("missing media: %d", rec.Code)
 	}
 }

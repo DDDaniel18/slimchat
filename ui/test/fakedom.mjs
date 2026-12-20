@@ -7,6 +7,7 @@ export class FakeEl {
     this.dir = '';
     this.dataset = {};
     this.attrs = {};
+    this.style = {};
     this._text = '';
     this.innerHTMLUsed = false;
   }

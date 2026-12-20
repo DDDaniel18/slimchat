@@ -63,11 +63,11 @@ func (s *Store) migrate() error {
 // while keeping the higher status. inserted reports whether the row is new.
 func (s *Store) UpsertMessage(m model.Message) (inserted bool, err error) {
 	res, err := s.db.Exec(`INSERT INTO messages
-		(chat_jid, id, sender_jid, sender_name, from_me, ts, kind, text, quoted_id, forwarded, edited, revoked, status, extra)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+		(chat_jid, id, sender_jid, sender_name, from_me, ts, kind, text, quoted_id, forwarded, edited, revoked, status, extra, media)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT (chat_jid, id) DO NOTHING`,
 		m.ChatJID, m.ID, m.SenderJID, m.SenderName, m.FromMe, m.TS, m.Kind, m.Text,
-		m.QuotedID, m.Forwarded, m.Edited, m.Revoked, m.Status, m.Extra)
+		m.QuotedID, m.Forwarded, m.Edited, m.Revoked, m.Status, m.Extra, m.Media)
 	if err != nil {
 		return false, err
 	}
@@ -240,4 +240,11 @@ func (s *Store) DeleteChat(jid string) error {
 		}
 	}
 	return tx.Commit()
+}
+
+// MediaBlob returns a message's stored media sub-message (protobuf).
+func (s *Store) MediaBlob(chatJID, id string) ([]byte, error) {
+	var b []byte
+	err := s.db.QueryRow(`SELECT media FROM messages WHERE chat_jid = ? AND id = ?`, chatJID, id).Scan(&b)
+	return b, err
 }

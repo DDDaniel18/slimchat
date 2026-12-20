@@ -43,13 +43,106 @@ export function renderChatRow(doc, chat, now) {
 
 const TICKS = { [-1]: ['tick-failed', '⚠ not sent'], 1: ['tick-sent', '✓'], 2: ['tick-delivered', '✓✓'], 3: ['tick-read', '✓✓'] };
 
-export function renderMessage(doc, msg, { isGroup = false, now = Date.now() } = {}) {
+function extraOf(msg) {
+  try { return JSON.parse(msg.extra || '{}') || {}; } catch { return {}; }
+}
+
+// fit scales w x h into maxW x maxH keeping the aspect ratio (never enlarges).
+export function fit(w, h, maxW, maxH) {
+  if (!w || !h) return [maxW, Math.round(maxW * 0.75)];
+  const s = Math.min(maxW / w, maxH / h, 1);
+  return [Math.round(w * s), Math.round(h * s)];
+}
+
+export function formatDuration(secs) {
+  secs = Math.max(0, Math.round(secs || 0));
+  return `${Math.floor(secs / 60)}:${pad(secs % 60)}`;
+}
+
+export function formatSize(bytes) {
+  if (!bytes) return '';
+  if (bytes < 1024) return bytes + ' B';
+  if (bytes < 1024 * 1024) return Math.round(bytes / 1024) + ' KB';
+  return (bytes / 1024 / 1024).toFixed(1) + ' MB';
+}
+
+const MEDIA_KINDS = new Set(['image', 'video', 'sticker', 'ptt', 'audio', 'document']);
+
+// renderMedia builds the media part of a message. The full file is only
+// fetched by the browser when an element with src is on screen (images are
+// lazy; audio has preload none; video waits for a click).
+function renderMedia(doc, msg, x, mediaURL) {
+  const url = mediaURL(msg);
+  switch (msg.kind) {
+    case 'image': {
+      const [w, h] = fit(x.w, x.h, 300, 360);
+      const box = el(doc, 'div', 'media media-image');
+      box.style.width = w + 'px';
+      box.style.height = h + 'px';
+      if (x.thumb) box.style.backgroundImage = `url("${x.thumb}")`;
+      box.dataset.action = 'view';
+      const img = el(doc, 'img');
+      img.loading = 'lazy';
+      img.alt = '';
+      img.src = url;
+      box.append(img);
+      return box;
+    }
+    case 'sticker': {
+      const img = el(doc, 'img', 'media-sticker');
+      img.loading = 'lazy';
+      img.alt = 'sticker';
+      img.width = 160;
+      img.height = 160;
+      img.src = url;
+      return img;
+    }
+    case 'video': {
+      const [w, h] = fit(x.w, x.h, 300, 360);
+      const box = el(doc, 'div', 'media media-video');
+      box.style.width = w + 'px';
+      box.style.height = h + 'px';
+      if (x.thumb) box.style.backgroundImage = `url("${x.thumb}")`;
+      box.dataset.action = 'play';
+      box.dataset.src = url;
+      box.append(el(doc, 'span', 'play', '▶'));
+      if (x.secs) box.append(el(doc, 'span', 'duration', formatDuration(x.secs)));
+      return box;
+    }
+    case 'ptt':
+    case 'audio': {
+      const a = el(doc, 'audio', 'media-audio');
+      a.controls = true;
+      a.preload = 'none';
+      a.src = url;
+      return a;
+    }
+    case 'document': {
+      const box = el(doc, 'div', 'media-doc');
+      box.dataset.action = 'open';
+      box.append(el(doc, 'span', 'doc-icon', '📄'));
+      const info = el(doc, 'div', 'doc-info');
+      info.append(el(doc, 'div', 'doc-name', x.name || 'File', true),
+                  el(doc, 'div', 'doc-size', formatSize(x.size)));
+      box.append(info);
+      return box;
+    }
+  }
+}
+
+export function renderMessage(doc, msg, { isGroup = false, now = Date.now(), mediaURL = () => '' } = {}) {
   const box = el(doc, 'div', 'msg ' + (msg.fromMe ? 'out' : 'in'));
   box.dataset.id = msg.id;
   if (isGroup && !msg.fromMe) box.append(el(doc, 'div', 'sender', msg.senderName || msg.sender.split('@')[0], true));
-  const text = el(doc, 'div', 'text', msg.text, true);
-  if (msg.kind === 'unsupported') text.classList.add('placeholder');
-  box.append(text);
+  if (MEDIA_KINDS.has(msg.kind)) {
+    if (msg.kind === 'sticker') box.classList.add('bare');
+    box.append(renderMedia(doc, msg, extraOf(msg), mediaURL));
+  }
+  if (msg.text || !MEDIA_KINDS.has(msg.kind)) {
+    const text = el(doc, 'div', 'text', msg.text, true);
+    if (msg.kind === 'unsupported') text.classList.add('placeholder');
+    box.append(text);
+  }
   const meta = el(doc, 'div', 'meta');
   meta.append(el(doc, 'span', 'time', formatTime(msg.ts, now)));
   if (msg.fromMe) {

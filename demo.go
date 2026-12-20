@@ -5,7 +5,13 @@ package main
 
 import (
 	"context"
+	"encoding/binary"
+	"errors"
 	"fmt"
+	"image"
+	"image/color"
+	"image/png"
+	"math"
 	"os"
 	"path/filepath"
 	"time"
@@ -54,6 +60,66 @@ func (d *demoEngine) SendText(_ context.Context, chat, text, quoted string) (mod
 	return m, nil
 }
 
+// MediaFile serves generated sample files: a picture for photos and
+// stickers, a beep for voice notes.
+func (d *demoEngine) MediaFile(_ context.Context, chat, id string) (string, string, error) {
+	dir := filepath.Join(os.TempDir(), "slimchat-demo-media")
+	os.MkdirAll(dir, 0o755)
+	switch id {
+	case "f1", "f1b":
+		p := filepath.Join(dir, id+".png")
+		if _, err := os.Stat(p); err != nil {
+			w, h := 600, 400
+			if id == "f1b" {
+				w, h = 256, 256
+			}
+			img := image.NewRGBA(image.Rect(0, 0, w, h))
+			for y := 0; y < h; y++ {
+				for x := 0; x < w; x++ {
+					img.Set(x, y, color.RGBA{uint8(x * 255 / w), uint8(y * 255 / h), 160, 255})
+				}
+			}
+			f, err := os.Create(p)
+			if err != nil {
+				return "", "", err
+			}
+			png.Encode(f, img)
+			f.Close()
+		}
+		return p, "image/png", nil
+	case "f1c":
+		p := filepath.Join(dir, "beep.wav")
+		if _, err := os.Stat(p); err != nil {
+			os.WriteFile(p, demoWAV(), 0o644)
+		}
+		return p, "audio/wav", nil
+	}
+	return "", "", errors.New("no demo media")
+}
+
+// demoWAV is two seconds of a 440Hz tone.
+func demoWAV() []byte {
+	const rate, secs = 8000, 2
+	n := rate * secs
+	b := make([]byte, 44+n)
+	copy(b, "RIFF")
+	binary.LittleEndian.PutUint32(b[4:], uint32(36+n))
+	copy(b[8:], "WAVEfmt ")
+	binary.LittleEndian.PutUint32(b[16:], 16)
+	binary.LittleEndian.PutUint16(b[20:], 1)
+	binary.LittleEndian.PutUint16(b[22:], 1)
+	binary.LittleEndian.PutUint32(b[24:], rate)
+	binary.LittleEndian.PutUint32(b[28:], rate)
+	binary.LittleEndian.PutUint16(b[32:], 1)
+	binary.LittleEndian.PutUint16(b[34:], 8)
+	copy(b[36:], "data")
+	binary.LittleEndian.PutUint32(b[40:], uint32(n))
+	for i := 0; i < n; i++ {
+		b[44+i] = uint8(128 + 60*math.Sin(2*math.Pi*440*float64(i)/rate))
+	}
+	return b
+}
+
 func openDemo() (*store.Store, error) {
 	path := filepath.Join(os.TempDir(), "slimchat-demo.db")
 	for _, suffix := range []string{"", "-wal", "-shm"} {
@@ -84,7 +150,17 @@ func openDemo() (*store.Store, error) {
 	add(mom, "m1", mom, "אמא", false, 7200, "היי, מה שלומך?", "text", false)
 	add(mom, "m2", "", "", true, 7000, "All good! עובד על פרויקט חדש", "text", false)
 	add(mom, "m3", mom, "אמא", false, 600, "תבוא לארוחת שישי?", "text", true)
-	add(family, "f1", "972500000003@s.whatsapp.net", "Dana", false, 900, "[photo] מהטיול", "unsupported", true)
+	media := func(chat, id, sender, name string, ago int64, kind, text, extra string) {
+		m := model.Message{ID: id, ChatJID: chat, SenderJID: sender, SenderName: name,
+			TS: now - ago, Kind: kind, Text: text, Status: model.StatusRead, Extra: extra}
+		st.UpsertMessage(m)
+		st.BumpChat(chat, m.TS, text, true)
+	}
+	media(family, "f1", "972500000003@s.whatsapp.net", "Dana", 900, "image", "מהטיול", `{"mime":"image/png","w":1200,"h":800}`)
+	media(family, "f1b", "972500000003@s.whatsapp.net", "Dana", 880, "sticker", "", `{"mime":"image/png","w":512,"h":512}`)
+	media(family, "f1c", "972500000003@s.whatsapp.net", "Dana", 860, "ptt", "", `{"mime":"audio/wav","secs":2}`)
+	media(family, "f1d", "972500000003@s.whatsapp.net", "Dana", 840, "document", "", `{"mime":"application/pdf","name":"חשבונית.pdf","size":48213}`)
+	media(family, "f1e", "972500000003@s.whatsapp.net", "Dana", 820, "video", "", `{"mime":"video/mp4","w":640,"h":360,"secs":75}`)
 	add(family, "f2", "972500000004@s.whatsapp.net", "אבא", false, 300, "יפה מאוד! when are you back?", "text", true)
 	add(family, "f3", "972500000004@s.whatsapp.net", "אבא", false, 120, "<b>not bold</b> <img src=x onerror=alert(1)>", "text", true)
 	return st, nil

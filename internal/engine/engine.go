@@ -82,6 +82,8 @@ type Engine struct {
 	// ringing for new messages.
 	presence func(available bool) error
 	active   bool
+
+	media *mediaCache // nil until SetMediaDir
 }
 
 // SetActive reports whether the window is open.

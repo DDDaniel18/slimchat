@@ -216,3 +216,19 @@ func TestSetArchived(t *testing.T) {
 		t.Fatal("created a chat")
 	}
 }
+
+func TestMediaBlobStoredSeparately(t *testing.T) {
+	s := open(t)
+	m := model.Message{ChatJID: "c", ID: "1", TS: 1, Kind: "image", Media: []byte{1, 2, 3}}
+	if _, err := s.UpsertMessage(m); err != nil {
+		t.Fatal(err)
+	}
+	b, err := s.MediaBlob("c", "1")
+	if err != nil || string(b) != string([]byte{1, 2, 3}) {
+		t.Fatalf("blob %v err %v", b, err)
+	}
+	page, _ := s.MessagesBefore("c", 0, "", 10)
+	if len(page) != 1 || page[0].Media != nil {
+		t.Fatalf("pages must not carry media blobs: %+v", page)
+	}
+}

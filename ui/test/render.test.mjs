@@ -68,3 +68,59 @@ test('renderMessage failed send', () => {
   assert.ok(t.classList.contains('tick-failed'));
   assert.equal(t.textContent, '⚠ not sent');
 });
+
+const murl = m => `media?chat=${m.chat}&id=${m.id}`;
+
+test('image: sized box from w/h, thumbnail first, full file lazily', () => {
+  const m = { ...base, kind: 'image', text: 'כיתוב', extra: '{"w":1200,"h":800,"thumb":"data:image/jpeg;base64,AA=="}' };
+  const el = renderMessage(fakeDoc, m, { mediaURL: murl });
+  const box = el.find('media-image');
+  assert.equal(box.style.width, '300px');
+  assert.equal(box.style.height, '200px');
+  assert.equal(box.style.backgroundImage, 'url("data:image/jpeg;base64,AA==")');
+  const img = box.children[0];
+  assert.equal(img.src, 'media?chat=c&id=M1');
+  assert.equal(img.loading, 'lazy');
+  assert.equal(box.dataset.action, 'view');
+  assert.equal(el.find('text').textContent, 'כיתוב');
+});
+
+test('tall image is capped', () => {
+  const el = renderMessage(fakeDoc, { ...base, kind: 'image', text: '', extra: '{"w":600,"h":1800}' }, { mediaURL: murl });
+  const box = el.find('media-image');
+  assert.equal(box.style.height, '360px');
+  assert.equal(box.style.width, '120px');
+  assert.equal(el.find('text'), undefined, 'no empty caption row');
+});
+
+test('sticker has no bubble', () => {
+  const el = renderMessage(fakeDoc, { ...base, kind: 'sticker', text: '', extra: '{"w":512,"h":512}' }, { mediaURL: murl });
+  assert.ok(el.classList.contains('bare'));
+  assert.equal(el.find('media-sticker').src, 'media?chat=c&id=M1');
+});
+
+test('voice note: audio element that does not preload', () => {
+  const el = renderMessage(fakeDoc, { ...base, kind: 'ptt', text: '', extra: '{"secs":7}' }, { mediaURL: murl });
+  const a = el.find('media-audio');
+  assert.equal(a.tagName, 'AUDIO');
+  assert.equal(a.preload, 'none');
+  assert.equal(a.controls, true);
+  assert.equal(a.src, 'media?chat=c&id=M1');
+});
+
+test('video: poster with play button and duration, video only on click', () => {
+  const el = renderMessage(fakeDoc, { ...base, kind: 'video', text: '', extra: '{"w":640,"h":360,"secs":75}' }, { mediaURL: murl });
+  const box = el.find('media-video');
+  assert.equal(box.dataset.action, 'play');
+  assert.equal(el.find('duration').textContent, '1:15');
+  assert.ok(!el.all().some(e => e.tagName === 'VIDEO'));
+});
+
+test('document: name and size, opens on click', () => {
+  const el = renderMessage(fakeDoc, { ...base, kind: 'document', text: '', extra: '{"name":"חשבונית.pdf","size":48213}' }, { mediaURL: murl });
+  const doc = el.find('media-doc');
+  assert.equal(doc.dataset.action, 'open');
+  assert.equal(el.find('doc-name').textContent, 'חשבונית.pdf');
+  assert.equal(el.find('doc-name').dir, 'auto');
+  assert.equal(el.find('doc-size').textContent, '47 KB');
+});

@@ -9,7 +9,10 @@ const api = {
   markRead: chat => window.api_MarkRead(chat),
   state: () => window.api_State(),
   pair: () => window.api_Pair(),
+  openMedia: (chat, id) => window.api_OpenMedia(chat, id),
 };
+
+const mediaURL = m => `media?chat=${encodeURIComponent(m.chat)}&id=${encodeURIComponent(m.id)}`;
 
 const ROW_ESTIMATE = 48;
 const OVERSCAN = 8;
@@ -99,7 +102,7 @@ function renderRows() {
   const now = Date.now();
   const frag = document.createDocumentFragment();
   for (let i = start; i < end; i++) {
-    const el = renderMessage(document, state.msgs[i], { isGroup: chat.isGroup, now });
+    const el = renderMessage(document, state.msgs[i], { isGroup: chat.isGroup, now, mediaURL });
     el.dataset.index = i;
     frag.appendChild(el);
   }
@@ -203,6 +206,52 @@ function markReadIfVisible() {
 }
 window.addEventListener('focus', markReadIfVisible);
 
+// ---------- media ----------
+
+function msgOf(node) {
+  const row = node.closest('.msg');
+  return row && state.msgs.find(m => m.id === row.dataset.id);
+}
+
+$('rows').addEventListener('click', e => {
+  const target = e.target.closest('[data-action]');
+  if (!target) return;
+  const m = msgOf(target);
+  if (!m) return;
+  switch (target.dataset.action) {
+    case 'view': openViewer(mediaURL(m)); break;
+    case 'open': api.openMedia(m.chat, m.id); break;
+    case 'play': {
+      const v = document.createElement('video');
+      v.controls = true;
+      v.autoplay = true;
+      v.src = target.dataset.src;
+      target.replaceChildren(v);
+      delete target.dataset.action;
+      break;
+    }
+  }
+});
+
+// a file that can't be fetched (expired on WhatsApp's servers) shows as such
+$('rows').addEventListener('error', e => {
+  const box = e.target.closest && e.target.closest('.media, .media-sticker, .media-audio');
+  if (box) box.classList.add('failed');
+}, true);
+
+function openViewer(src) {
+  const img = document.createElement('img');
+  img.src = src;
+  $('viewer').replaceChildren(img);
+  $('viewer').hidden = false;
+}
+function closeViewer() {
+  $('viewer').hidden = true;
+  $('viewer').replaceChildren();
+}
+$('viewer').addEventListener('click', closeViewer);
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('viewer').hidden) closeViewer(); });
+
 // ---------- composer ----------
 
 const input = $('input');
@@ -257,7 +306,16 @@ const handlers = {
     const m = state.msgs.find(x => x.id === p.id);
     if (m && m.status !== p.status) { m.status = p.status; renderRows(); }
   },
+  toast: p => showToast(p.text),
 };
+
+let toastTimer = 0;
+function showToast(text) {
+  $('toast').textContent = text;
+  $('toast').hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { $('toast').hidden = true; }, 4000);
+}
 
 window.slim = {
   emit(name, payload) {

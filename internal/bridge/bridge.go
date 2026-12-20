@@ -24,6 +24,7 @@ type Engine interface {
 	MarkRead(ctx context.Context, chat string) error
 	Pair(ctx context.Context) error
 	Paired() bool
+	MediaFile(ctx context.Context, chat, id string) (path, mimeType string, err error)
 }
 
 // Evaler runs JS in the page (shell.Shell); it does nothing while hidden.
@@ -150,5 +151,6 @@ func (a *API) Binds() map[string]any {
 		"api_MarkRead":     a.MarkRead,
 		"api_State":        a.State,
 		"api_Pair":         a.Pair,
+		"api_OpenMedia":    a.OpenMedia,
 	}
 }

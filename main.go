@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime/debug"
@@ -73,7 +74,11 @@ func main() {
 	}
 
 	sub, _ := fs.Sub(uiFiles, "ui")
-	base, err := bridge.NewServer(sub)
+	var eng bridge.Engine // set below; the media route only runs once the page asks
+	media := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		bridge.MediaHandler(eng).ServeHTTP(w, r)
+	})
+	base, err := bridge.NewServer(sub, media)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -85,7 +90,6 @@ func main() {
 		sh.SetTitle("SlimChat demo")
 	}
 	sink := bridge.NewUISink(sh)
-	var eng bridge.Engine
 	if *demo {
 		eng = &demoEngine{st: st, sink: sink}
 		sink.Emit("conn", map[string]string{"state": "online"})
@@ -94,6 +98,7 @@ func main() {
 		if err != nil {
 			log.Fatal(err)
 		}
+		real.SetMediaDir(filepath.Join(dir, "media"))
 		eng = real
 		sh.OnShow(func() { real.SetActive(true) })
 		sh.OnHide(func() { real.SetActive(false) })
