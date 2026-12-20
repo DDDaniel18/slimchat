@@ -95,6 +95,8 @@ func main() {
 			log.Fatal(err)
 		}
 		eng = real
+		sh.OnShow(func() { real.SetActive(true) })
+		sh.OnHide(func() { real.SetActive(false) })
 		go func() {
 			if err := real.Start(context.Background()); err != nil {
 				log.Printf("engine start: %v", err)

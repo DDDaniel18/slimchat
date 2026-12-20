@@ -49,6 +49,26 @@ type Engine struct {
 	// altJID maps a one-to-one chat between its phone-number JID and its LID
 	// (hidden ID). WhatsApp uses either for the same person.
 	altJID func(types.JID) (types.JID, bool)
+
+	// presence marks this device online/offline. The phone sends read marks
+	// only to online devices, so we are online while the window is open
+	// (like WhatsApp Desktop) and offline in the tray, which keeps the phone
+	// ringing for new messages.
+	presence func(available bool) error
+	active   bool
+}
+
+// SetActive reports whether the window is open.
+func (e *Engine) SetActive(active bool) {
+	e.mu.Lock()
+	e.active = active
+	send := e.presence
+	e.mu.Unlock()
+	if send != nil {
+		if err := send(active); err != nil {
+			log.Printf("engine: presence: %v", err)
+		}
+	}
 }
 
 // chatKey returns the JID a chat is stored under: j itself, or its alternate
@@ -120,6 +140,16 @@ func (e *Engine) connect(ctx context.Context) error {
 		}
 		return alt, err == nil && !alt.IsEmpty()
 	}
+	e.presence = func(av bool) error {
+		if !cli.IsConnected() || cli.Store.PushName == "" {
+			return nil // sent again on Connected / after the push name syncs
+		}
+		state := types.PresenceUnavailable
+		if av {
+			state = types.PresenceAvailable
+		}
+		return cli.SendPresence(context.Background(), state)
+	}
 	e.mu.Unlock()
 
 	e.sink.Emit("conn", map[string]string{"state": "connecting"})
@@ -190,6 +220,10 @@ func (e *Engine) handleEvent(evt any) {
 		e.handleHistory(v)
 	case *events.Connected:
 		e.sink.Emit("conn", map[string]string{"state": "online"})
+		e.mu.Lock()
+		active := e.active
+		e.mu.Unlock()
+		e.SetActive(active)
 		go e.syncLocal()
 	case *events.Disconnected, *events.StreamReplaced:
 		e.sink.Emit("conn", map[string]string{"state": "offline"})
@@ -399,6 +433,11 @@ func (e *Engine) handleReceipt(r *events.Receipt) {
 		e.emitChat(chat)
 		return
 	case types.ReceiptTypeRead, types.ReceiptTypeDelivered:
+		if r.IsFromMe && r.Type == types.ReceiptTypeRead { // sent by one of my own devices
+			e.st.MarkChatRead(chat) // I read their message on another device
+			e.emitChat(chat)
+			return
+		}
 	default:
 		return
 	}

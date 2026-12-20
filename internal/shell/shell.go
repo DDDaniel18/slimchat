@@ -37,6 +37,7 @@ type Shell struct {
 	mu     sync.Mutex
 	wv     webview2.WebView // nil while hidden
 	onShow []func()
+	onHide []func()
 }
 
 // New prepares a shell; nothing is created until Show.
@@ -66,6 +67,13 @@ func (s *Shell) SetTitle(t string) { s.title = t }
 func (s *Shell) OnShow(f func()) {
 	s.mu.Lock()
 	s.onShow = append(s.onShow, f)
+	s.mu.Unlock()
+}
+
+// OnHide registers a callback run after the window is destroyed.
+func (s *Shell) OnHide(f func()) {
+	s.mu.Lock()
+	s.onHide = append(s.onHide, f)
 	s.mu.Unlock()
 }
 
@@ -126,7 +134,11 @@ func (s *Shell) Show() {
 
 		s.mu.Lock()
 		s.wv = nil
+		hcbs := append([]func(){}, s.onHide...)
 		s.mu.Unlock()
+		for _, f := range hcbs {
+			go f()
+		}
 		debug.FreeOSMemory() // hand the window's heap back to Windows right away
 	}()
 	<-created

@@ -360,3 +360,46 @@ func TestEventsFindChatByAlternateJID(t *testing.T) {
 		t.Fatalf("chats=%+v", chats)
 	}
 }
+
+// Read marks from the phone only reach a device that is "online", so the
+// engine goes online while the window is open and offline in the tray.
+func TestPresenceFollowsWindow(t *testing.T) {
+	e, _, _ := newTestEngine(t)
+	var sent []bool
+	e.presence = func(av bool) error { sent = append(sent, av); return nil }
+
+	e.SetActive(true)
+	e.SetActive(false)
+	e.handleEvent(&events.Connected{}) // reconnect re-announces the current state
+	e.SetActive(true)
+	e.handleEvent(&events.Connected{})
+
+	want := []bool{true, false, false, true, true}
+	if len(sent) != len(want) {
+		t.Fatalf("presence sent %v, want %v", sent, want)
+	}
+	for i := range want {
+		if sent[i] != want[i] {
+			t.Fatalf("presence sent %v, want %v", sent, want)
+		}
+	}
+}
+
+// A read receipt from one of my own devices on someone else's message means I
+// read it elsewhere (sent when my read receipts are on).
+func TestOwnReadReceiptMarksChatRead(t *testing.T) {
+	e, st, _ := newTestEngine(t)
+	e.handleEvent(textEvt("m1", 100))
+	if c, _ := st.Chat(alice.String()); c.Unread != 1 {
+		t.Fatalf("setup: unread %d", c.Unread)
+	}
+	chat := alice
+	e.handleEvent(&events.Receipt{
+		MessageSource: types.MessageSource{Chat: chat, Sender: types.NewJID("999", types.DefaultUserServer), IsFromMe: true},
+		MessageIDs:    []types.MessageID{"m1"},
+		Type:          types.ReceiptTypeRead,
+	})
+	if c, _ := st.Chat(alice.String()); c.Unread != 0 {
+		t.Fatalf("unread %d after own read receipt, want 0", c.Unread)
+	}
+}
