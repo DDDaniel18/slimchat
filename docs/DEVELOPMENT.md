@@ -113,7 +113,9 @@ voice notes · polls (results and voting), locations, contacts, events, group
 invites, business messages · typing / recording indicator, online, last seen ·
 profile pictures and an info panel (contact or group, with participants) · chat
 menu: pin, mute, archive, mark unread (synced), Archived section · date chips ·
-search inside a chat (Ctrl+F) with jump to old messages · notifications (muted
+search inside a chat (Ctrl+F) with jump to old messages · a clear message
+instead of "Connecting…" when the account is banned, the client is outdated or
+the link was opened elsewhere · the log rotates past 2 MB · notifications (muted
 and archived chats stay quiet) · tray · light and dark theme.
 
 ## Not yet confirmed on a real account
@@ -131,9 +133,6 @@ These were tested in demo mode and unit tests only:
   placeholders)
 - Group admin actions; creating groups
 - Waveform for voice notes; thumbnails when sending video
-- Rotate the log file; block navigation inside the WebView; a clear message
-  when stuck on "Connecting…" because the account is banned or the app is
-  outdated
 - The exe has no file icon in Explorer: the icon is set at run time only,
   because adding a resource needs `rsrc`
 - One launch showed no window (could not reproduce)

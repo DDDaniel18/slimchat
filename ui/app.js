@@ -77,8 +77,9 @@ $('qr-reload').addEventListener('click', () => {
   api.pair();
 });
 
-function setConn(s) {
-  $('conn').textContent = s === 'online' ? '' : s === 'offline' ? 'Offline: reconnecting…' : 'Connecting…';
+function setConn(s, text) {
+  $('conn').textContent = s === 'online' ? '' : s === 'stuck' ? text : s === 'offline' ? 'Offline: reconnecting…' : 'Connecting…';
+  $('conn').classList.toggle('stuck', s === 'stuck');
 }
 
 // ---------- chat list ----------
@@ -874,7 +875,7 @@ const handlers = {
   qr: p => showQR(p.code, p.img),
   paired: () => { clearTimeout(qrWaitTimer); showMain(); reloadChats(); },
   loggedOut: () => { state.open = null; state.chats.clear(); showQR(null, ''); },
-  conn: p => setConn(p.state),
+  conn: p => setConn(p.state, p.text),
   chats: () => reloadChats(),
   chat: c => {
     state.chats.set(c.jid, c);
@@ -929,7 +930,7 @@ window.slim = {
 
 async function start() {
   const s = await api.state();
-  setConn(s.conn);
+  setConn(s.conn, s.connText);
   if (s.paired) {
     showMain();
     await reloadChats();

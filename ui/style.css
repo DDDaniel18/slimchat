@@ -209,3 +209,4 @@ body { font: 14px "Segoe UI", "Noto Sans Hebrew", sans-serif; background: var(--
 .find-row:hover { background: var(--sel); }
 .find-meta { font-size: 12px; color: var(--muted); }
 .find-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; unicode-bidi: plaintext; }
+#conn.stuck { color: #f15c6d; white-space: normal; }

@@ -57,7 +57,9 @@ func main() {
 	if err := os.MkdirAll(filepath.Join(dir, "media"), 0o755); err != nil {
 		log.Fatal(err)
 	}
-	if f, err := os.OpenFile(filepath.Join(dir, "slimchat.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644); err == nil {
+	logPath := filepath.Join(dir, "slimchat.log")
+	rotateLog(logPath, 2<<20)
+	if f, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644); err == nil {
 		log.SetOutput(f)
 		os.Stdout = f // whatsmeow's logger prints to stdout; a windowsgui exe has none
 		engine.Logger = waLog.Stdout("wa", "WARN", false)
@@ -158,4 +160,13 @@ func main() {
 		}
 	}()
 	sh.Run()
+}
+
+// rotateLog keeps the log small: past max bytes it becomes slimchat.log.old
+// (replacing the previous one) and a new log starts.
+func rotateLog(path string, max int64) {
+	if st, err := os.Stat(path); err == nil && st.Size() > max {
+		os.Remove(path + ".old")
+		os.Rename(path, path+".old")
+	}
 }

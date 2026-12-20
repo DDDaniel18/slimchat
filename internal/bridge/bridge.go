@@ -54,6 +54,8 @@ type UISink struct {
 	qr    string
 	qrImg string // PNG data URL of qr
 	conn  string
+	// connText explains a "stuck" connection
+	connText string
 }
 
 func NewUISink(ev Evaler) *UISink { return &UISink{ev: ev, conn: "connecting"} }
@@ -73,7 +75,7 @@ func (s *UISink) Emit(name string, payload any) {
 		}
 	case "conn":
 		if p, ok := payload.(map[string]string); ok {
-			s.conn = p["state"]
+			s.conn, s.connText = p["state"], p["text"]
 		}
 	case "paired", "loggedOut":
 		s.qr, s.qrImg = "", ""
@@ -267,7 +269,7 @@ func (a *API) Pair() error {
 func (a *API) State() (map[string]any, error) {
 	a.sink.mu.Lock()
 	defer a.sink.mu.Unlock()
-	return map[string]any{"conn": a.sink.conn, "paired": a.eng.Paired(), "qr": a.sink.qr, "qrImg": a.sink.qrImg}, nil
+	return map[string]any{"conn": a.sink.conn, "connText": a.sink.connText, "paired": a.eng.Paired(), "qr": a.sink.qr, "qrImg": a.sink.qrImg}, nil
 }
 
 // Binds returns the functions exposed to JS.

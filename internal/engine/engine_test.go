@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -650,5 +651,18 @@ func TestChatActionsUpdateStore(t *testing.T) {
 	e.ChatAction(context.Background(), alice.String(), "unarchive")
 	if c, _ = st.Chat(alice.String()); c.Pinned || c.Muted || c.Archived {
 		t.Fatalf("chat %+v", c)
+	}
+}
+
+func TestStuckConnectionIsExplained(t *testing.T) {
+	e, _, sink := newTestEngine(t)
+	e.handleEvent(&events.ClientOutdated{})
+	p, _ := sink.last["conn"].(map[string]string)
+	if p["state"] != "stuck" || !strings.Contains(p["text"], "outdated") {
+		t.Fatalf("conn %v", p)
+	}
+	e.handleEvent(&events.Disconnected{})
+	if p, _ := sink.last["conn"].(map[string]string); p["state"] != "offline" {
+		t.Fatalf("conn %v", p)
 	}
 }

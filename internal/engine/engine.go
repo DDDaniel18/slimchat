@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"runtime/debug"
 	"strings"
@@ -278,8 +279,16 @@ func (e *Engine) handleEvent(evt any) {
 		e.mu.Unlock()
 		e.SetActive(active)
 		go e.syncLocal()
-	case *events.Disconnected, *events.StreamReplaced:
+	case *events.Disconnected:
 		e.sink.Emit("conn", map[string]string{"state": "offline"})
+	case *events.StreamReplaced:
+		e.stuck("SlimChat was opened somewhere else with this link. Restart it to reconnect.")
+	case *events.TemporaryBan:
+		e.stuck("WhatsApp temporarily blocked this account: " + v.String())
+	case *events.ClientOutdated:
+		e.stuck("WhatsApp says this version is outdated. Update SlimChat (rebuild with a newer whatsmeow).")
+	case *events.ConnectFailure:
+		e.stuck(fmt.Sprintf("WhatsApp refused the connection (%d %s).", int(v.Reason), v.Message))
 	case *events.PushName:
 		if jid := v.JID.ToNonAD().String(); e.refreshName(jid, v.NewPushName) {
 			e.emitChat(jid)
@@ -880,4 +889,11 @@ func (e *Engine) resolveMentions(m *model.Message, msg *waE2E.Message) {
 	if b, err := json.Marshal(map[string]any{"mentions": mentions}); err == nil {
 		m.Extra = string(b)
 	}
+}
+
+// stuck reports a connection problem that retrying will not fix, so the
+// window shows why instead of "Connecting…" forever.
+func (e *Engine) stuck(text string) {
+	log.Printf("engine: %s", text)
+	e.sink.Emit("conn", map[string]string{"state": "stuck", "text": text})
 }
