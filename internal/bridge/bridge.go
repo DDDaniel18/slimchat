@@ -37,6 +37,8 @@ type Engine interface {
 	Watch(ctx context.Context, chat string) error
 	Typing(ctx context.Context, chat string, typing bool) error
 	Forward(ctx context.Context, fromChat, id, toChat string) error
+	Avatar(ctx context.Context, jid string, big bool) (string, error)
+	ChatInfo(ctx context.Context, jid string) (model.Info, error)
 }
 
 // Evaler runs JS in the page (shell.Shell); it does nothing while hidden.
@@ -223,6 +225,21 @@ func (a *API) Forward(fromChat, id, toChat string) error {
 	return a.background("forward", func(c context.Context) error { return a.eng.Forward(c, fromChat, id, toChat) })
 }
 
+// ChatInfo loads the info screen's data in the background; it arrives as an
+// "info" event.
+func (a *API) ChatInfo(jid string) error {
+	go func() {
+		c, cancel := ctx()
+		defer cancel()
+		in, err := a.eng.ChatInfo(c, jid)
+		if err != nil {
+			log.Printf("bridge: info: %v", err)
+		}
+		a.sink.Emit("info", in)
+	}()
+	return nil
+}
+
 func (a *API) Pair() error {
 	go func() {
 		if err := a.eng.Pair(context.Background()); err != nil {
@@ -255,6 +272,7 @@ func (a *API) Binds() map[string]any {
 		"api_Watch":        a.Watch,
 		"api_OpenURL":      a.OpenURL,
 		"api_Forward":      a.Forward,
+		"api_ChatInfo":     a.ChatInfo,
 		"api_Typing":       a.Typing,
 		"api_OpenLocation": a.OpenLocation,
 	}

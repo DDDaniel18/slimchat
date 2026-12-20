@@ -143,3 +143,29 @@ func UploadHandler(eng Engine, tmpDir string, sink *UISink) http.Handler {
 }
 
 const maxUpload = 100 << 20
+
+// AvatarHandler serves profile pictures: GET avatar?jid=<jid>[&big=1].
+// 404 means no picture (the page then shows initials).
+func AvatarHandler(eng Engine) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), time.Minute)
+		defer cancel()
+		path, err := eng.Avatar(ctx, r.URL.Query().Get("jid"), r.URL.Query().Get("big") == "1")
+		if err != nil {
+			w.Header().Set("Cache-Control", "private, max-age=3600")
+			http.Error(w, "no picture", http.StatusNotFound)
+			return
+		}
+		f, err := os.Open(path)
+		if err != nil {
+			http.Error(w, "no picture", http.StatusNotFound)
+			return
+		}
+		defer f.Close()
+		st, _ := f.Stat()
+		w.Header().Set("Content-Type", "image/jpeg")
+		w.Header().Set("Cache-Control", "private, max-age=86400")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		http.ServeContent(w, r, "", st.ModTime(), f)
+	})
+}

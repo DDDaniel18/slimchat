@@ -19,7 +19,7 @@ import (
 )
 
 func TestServerRejectsWithoutToken(t *testing.T) {
-	base, err := NewServer(fstest.MapFS{"index.html": {Data: []byte("ok")}}, nil, nil)
+	base, err := NewServer(fstest.MapFS{"index.html": {Data: []byte("ok")}}, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,7 +36,7 @@ func TestServerRejectsWithoutToken(t *testing.T) {
 }
 
 func TestServerBindsLoopbackOnly(t *testing.T) {
-	base, _ := NewServer(fstest.MapFS{}, nil, nil)
+	base, _ := NewServer(fstest.MapFS{}, nil, nil, nil)
 	u, _ := url.Parse(base)
 	if u.Hostname() != "127.0.0.1" || len(strings.Trim(u.Path, "/")) != 32 {
 		t.Fatalf("base=%s", base)
@@ -86,6 +86,12 @@ func (f *fakeEngine) SendVoice(ctx context.Context, chat, path string) error { r
 func (f *fakeEngine) Watch(ctx context.Context, chat string) error           { return nil }
 func (f *fakeEngine) Typing(ctx context.Context, chat string, on bool) error { return nil }
 func (f *fakeEngine) Forward(ctx context.Context, a, b, c string) error      { return nil }
+func (f *fakeEngine) Avatar(ctx context.Context, jid string, big bool) (string, error) {
+	return "", errors.New("none")
+}
+func (f *fakeEngine) ChatInfo(ctx context.Context, jid string) (model.Info, error) {
+	return model.Info{JID: jid}, nil
+}
 func (f *fakeEngine) MediaFile(ctx context.Context, chat, id string) (string, string, error) {
 	if f.media == "" || id != "m1" {
 		return "", "", errors.New("no media")

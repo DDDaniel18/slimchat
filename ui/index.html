@@ -23,7 +23,7 @@
     <div id="chat-list"></div>
   </aside>
   <section id="conversation">
-    <header id="conv-header"><div id="conv-name" dir="auto"></div><div id="conv-sub"></div></header>
+    <header id="conv-header" title="Contact or group info"><div id="conv-avatar"></div><div class="conv-title"><div id="conv-name" dir="auto"></div><div id="conv-sub"></div></div></header>
     <div id="messages"><div id="pad-top"></div><div id="rows"></div><div id="pad-bottom"></div></div>
     <div id="compose-bar" hidden><div class="bar-body"><div id="bar-label"></div><div id="bar-text" dir="auto"></div></div><button id="bar-close" type="button" title="Cancel">✕</button></div>
     <form id="composer" hidden>
@@ -37,6 +37,10 @@
     </form>
     <div id="empty" class="muted">Select a chat</div>
   </section>
+  <aside id="info" hidden>
+    <div class="info-head"><button id="info-close" type="button" title="Close">✕</button><span id="info-title">Info</span></div>
+    <div id="info-body"></div>
+  </aside>
 </div>
 <div id="viewer" hidden></div>
 <div id="menu" hidden></div>

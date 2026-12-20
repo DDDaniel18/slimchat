@@ -57,3 +57,22 @@ type Vote struct {
 	Options []string `json:"options"`
 	FromMe  bool     `json:"fromMe"`
 }
+
+// Member is one participant of a group, for the info screen.
+type Member struct {
+	JID   string `json:"jid"`
+	Name  string `json:"name"`
+	Admin bool   `json:"admin"`
+	Me    bool   `json:"me"`
+}
+
+// Info is what the info screen shows about a chat or a person.
+type Info struct {
+	JID     string   `json:"jid"`
+	Name    string   `json:"name"`
+	Phone   string   `json:"phone,omitempty"`
+	About   string   `json:"about,omitempty"`
+	IsGroup bool     `json:"isGroup"`
+	Created int64    `json:"created,omitempty"`
+	Members []Member `json:"members,omitempty"`
+}

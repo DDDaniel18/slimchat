@@ -206,3 +206,25 @@ test('mentions become names, links become clickable, never via innerHTML', () =>
   assert.equal(a.dataset.url, 'https://example.com/a?b=1');
   assert.ok(el.all().every(e => !e.innerHTMLUsed));
 });
+
+test('avatar: initials under a lazy picture, clickable to the profile', async () => {
+  const { renderAvatar } = await import('../lib/render.js');
+  const a = renderAvatar(fakeDoc, 'x@s.whatsapp.net', 'דנה כהן', 'avatar?jid=x', 40);
+  assert.equal(a.find('avatar-initial').textContent, 'ד');
+  assert.equal(a.dataset.action, 'profile');
+  assert.equal(a.dataset.jid, 'x@s.whatsapp.net');
+  const img = a.children.find(c => c.tagName === 'IMG');
+  assert.equal(img.loading, 'lazy');
+  assert.equal(img.src, 'avatar?jid=x');
+  assert.equal(a.style.width, '40px');
+});
+
+test('group message shows the sender avatar only when asked (first of a run)', () => {
+  const opts = { isGroup: true, avatarURL: j => 'avatar?jid=' + j };
+  const first = renderMessage(fakeDoc, { ...base, sender: 'dana@s.whatsapp.net' }, { ...opts, showAvatar: true });
+  assert.ok(first.find('avatar'));
+  assert.ok(first.classList.contains('grouped'));
+  const next = renderMessage(fakeDoc, { ...base, sender: 'dana@s.whatsapp.net' }, { ...opts, showAvatar: false });
+  assert.equal(next.find('avatar'), undefined);
+  assert.ok(next.classList.contains('grouped'));
+});

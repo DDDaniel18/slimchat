@@ -165,6 +165,50 @@ func (d *demoEngine) Forward(_ context.Context, fromChat, id, toChat string) err
 	return nil
 }
 
+// Avatar draws a coloured square for Dana and none for everyone else, so
+// both the picture and the initials fallback can be seen.
+func (d *demoEngine) Avatar(_ context.Context, jid string, big bool) (string, error) {
+	if jid != "972500000003@s.whatsapp.net" {
+		return "", errors.New("no picture")
+	}
+	p := filepath.Join(os.TempDir(), "slimchat-demo-media", "avatar-dana.png")
+	if _, err := os.Stat(p); err != nil {
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		img := image.NewRGBA(image.Rect(0, 0, 96, 96))
+		for y := 0; y < 96; y++ {
+			for x := 0; x < 96; x++ {
+				img.Set(x, y, color.RGBA{uint8(200 + x/2), uint8(80 + y), 120, 255})
+			}
+		}
+		f, err := os.Create(p)
+		if err != nil {
+			return "", err
+		}
+		png.Encode(f, img)
+		f.Close()
+	}
+	return p, nil
+}
+
+func (d *demoEngine) ChatInfo(_ context.Context, jid string) (model.Info, error) {
+	c, _ := d.st.Chat(jid)
+	in := model.Info{JID: jid, Name: c.Name, IsGroup: c.IsGroup}
+	if c.IsGroup {
+		in.About = "קבוצת המשפחה 🏡 — תמונות, עדכונים ותיאומים"
+		in.Created = time.Now().Add(-400 * 24 * time.Hour).Unix()
+		in.Members = []model.Member{{JID: "me", Name: "You", Me: true, Admin: true},
+			{JID: "972500000004@s.whatsapp.net", Name: "אבא", Admin: true},
+			{JID: "972500000003@s.whatsapp.net", Name: "Dana"}}
+	} else {
+		in.Phone = "+" + strings.Split(jid, "@")[0]
+		in.About = "בעבודה 💼"
+		if in.Name == "" {
+			in.Name = c.Name
+		}
+	}
+	return in, nil
+}
+
 // MediaFile serves generated sample files: a picture for photos and
 // stickers, a beep for voice notes.
 func (d *demoEngine) MediaFile(_ context.Context, chat, id string) (string, string, error) {

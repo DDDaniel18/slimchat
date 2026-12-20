@@ -11,7 +11,7 @@ import (
 // NewServer serves uiFS on a random loopback port under a random 32-hex
 // token path, so other local programs and web pages cannot reach it by
 // guessing. It returns the base URL ("http://127.0.0.1:port/<token>/").
-func NewServer(uiFS fs.FS, media, upload http.Handler) (string, error) {
+func NewServer(uiFS fs.FS, media, upload, avatar http.Handler) (string, error) {
 	tok := make([]byte, 16)
 	if _, err := rand.Read(tok); err != nil {
 		return "", err
@@ -32,6 +32,9 @@ func NewServer(uiFS fs.FS, media, upload http.Handler) (string, error) {
 	})
 	if media != nil {
 		mux.Handle(prefix+"media", media)
+	}
+	if avatar != nil {
+		mux.Handle(prefix+"avatar", avatar)
 	}
 	if upload != nil {
 		mux.Handle(prefix+"upload", upload)

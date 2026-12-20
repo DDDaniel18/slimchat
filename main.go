@@ -83,7 +83,10 @@ func main() {
 	upload := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		bridge.UploadHandler(eng, filepath.Join(dir, "media", "tmp"), sink).ServeHTTP(w, r)
 	})
-	base, err := bridge.NewServer(sub, media, upload)
+	avatar := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		bridge.AvatarHandler(eng).ServeHTTP(w, r)
+	})
+	base, err := bridge.NewServer(sub, media, upload, avatar)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -104,6 +107,7 @@ func main() {
 			log.Fatal(err)
 		}
 		real.SetMediaDir(filepath.Join(dir, "media"))
+		real.SetProfileDir(filepath.Join(dir, "avatars"))
 		real.OnIncoming = func(c model.Chat, m model.Message) {
 			title := c.Name
 			body := engine.Preview(m)

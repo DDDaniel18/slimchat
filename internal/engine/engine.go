@@ -84,7 +84,8 @@ type Engine struct {
 	presence func(available bool) error
 	active   bool
 
-	media *mediaCache // nil until SetMediaDir
+	media   *mediaCache  // nil until SetMediaDir
+	avatars *avatarCache // nil until SetProfileDir
 
 	// nameOf resolves a JID to a display name for @mentions (tests replace it).
 	nameOf func(jid string) string

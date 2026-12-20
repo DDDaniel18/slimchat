@@ -1,4 +1,4 @@
-import { renderChatRow, renderMessage, displayName, lastSeenText } from './lib/render.js';
+import { renderChatRow, renderMessage, displayName, lastSeenText, renderAvatar, formatTime } from './lib/render.js';
 import { visibleRange, sumRange } from './lib/vlist.js';
 
 const $ = id => document.getElementById(id);
@@ -33,6 +33,7 @@ function names(jid) {
   return '';
 }
 
+const avatarURL = (jid, big) => `avatar?jid=${encodeURIComponent(jid)}${big ? '&big=1' : ''}`;
 const mediaURL = m => `media?chat=${encodeURIComponent(m.chat)}&id=${encodeURIComponent(m.id)}`;
 
 const ROW_ESTIMATE = 48;
@@ -94,7 +95,7 @@ function renderChatList() {
   for (const c of sortedChats()) {
     if (c.archived) continue;
     if (q && !displayName(c).toLowerCase().includes(q)) continue;
-    const row = renderChatRow(document, c, now, typingLabel(c.jid, c.isGroup));
+    const row = renderChatRow(document, c, now, typingLabel(c.jid, c.isGroup), avatarURL);
     if (c.jid === state.open) row.classList.add('selected');
     frag.appendChild(row);
   }
@@ -123,7 +124,9 @@ function renderRows() {
   const now = Date.now();
   const frag = document.createDocumentFragment();
   for (let i = start; i < end; i++) {
-    const el = renderMessage(document, state.msgs[i], { isGroup: chat.isGroup, now, mediaURL, names });
+    const m = state.msgs[i], prev = state.msgs[i - 1];
+    const showAvatar = !prev || prev.fromMe || prev.sender !== m.sender;
+    const el = renderMessage(document, m, { isGroup: chat.isGroup, now, mediaURL, names, avatarURL, showAvatar });
     el.dataset.index = i;
     frag.appendChild(el);
   }
@@ -184,6 +187,8 @@ async function openChat(jid) {
   state.pinned = true;
   const chat = state.chats.get(jid);
   $('conv-name').textContent = chat ? displayName(chat) : jid;
+  $('conv-avatar').replaceChildren(renderAvatar(document, jid, chat ? displayName(chat) : jid, avatarURL(jid), 38));
+  if (!$('info').hidden) openInfo(jid);
   renderHeaderSub();
   if (chat && !chat.isGroup) api.watch(jid);
   $('empty').hidden = true;
@@ -248,6 +253,7 @@ $('rows').addEventListener('click', e => {
     case 'jump': jumpTo(target.dataset.target); break;
     case 'map': api.openLocation(m.chat, m.id); break;
     case 'url': window.api_OpenURL(target.dataset.url); break;
+    case 'profile': openInfo(target.dataset.jid); break;
     case 'vote': {
       let max = 0;
       try { max = JSON.parse(m.extra).max || 0; } catch {}
@@ -271,6 +277,11 @@ $('rows').addEventListener('click', e => {
 });
 
 // a file that can't be fetched (expired on WhatsApp's servers) shows as such
+// no profile picture (404): show the initials underneath instead
+document.addEventListener('error', e => {
+  if (e.target.tagName === 'IMG' && e.target.parentElement?.classList.contains('avatar')) e.target.classList.add('failed');
+}, true);
+
 $('rows').addEventListener('error', e => {
   const box = e.target.closest && e.target.closest('.media, .media-sticker, .media-audio');
   if (box) box.classList.add('failed');
@@ -483,6 +494,82 @@ input.addEventListener('paste', e => {
   e.preventDefault();
   sendFiles(files);
 });
+
+// ---------- info screen (contact / group) ----------
+
+let infoFor = null, infoName = '';
+function openInfo(jid) {
+  if (!jid || jid === 'me') return;
+  infoFor = jid;
+  const c = state.chats.get(jid);
+  const name = c ? displayName(c) : (names(jid) || '+' + jid.split('@')[0]);
+  infoName = name;
+  $('info-title').textContent = jid.endsWith('@g.us') ? 'Group info' : 'Contact info';
+  renderInfo({ jid, name, isGroup: jid.endsWith('@g.us') }, true);
+  $('info').hidden = false;
+  window.api_ChatInfo(jid);
+}
+
+function infoLine(cls, text) {
+  const d = document.createElement('div');
+  d.className = cls;
+  d.dir = 'auto';
+  d.textContent = text;
+  return d;
+}
+
+function renderInfo(info, loading) {
+  const body = [];
+  const top = document.createElement('div');
+  top.className = 'info-top';
+  const av = renderAvatar(document, info.jid, info.name, avatarURL(info.jid, true), 160);
+  av.dataset.action = 'avatar-big';
+  top.append(av, infoLine('info-name', info.name || ''));
+  if (info.phone) top.append(infoLine('info-phone', info.phone));
+  if (info.isGroup && info.members) top.append(infoLine('info-phone', `Group · ${info.members.length} participants`));
+  body.push(top);
+  if (info.about) {
+    const sec = document.createElement('div');
+    sec.className = 'info-section';
+    sec.append(infoLine('info-label', info.isGroup ? 'Description' : 'About'), infoLine('info-about', info.about));
+    if (info.created) sec.append(infoLine('info-label', 'Created ' + formatTime(info.created, Date.now())));
+    body.push(sec);
+  }
+  if (!info.isGroup && state.chats.has(info.jid) && info.jid !== state.open) {
+    const b = document.createElement('button');
+    b.className = 'info-action';
+    b.textContent = '💬 Message';
+    b.onclick = () => { openChat(info.jid); };
+    body.push(b);
+  }
+  if (info.members) {
+    const sec = document.createElement('div');
+    sec.className = 'info-section';
+    sec.append(infoLine('info-label', `${info.members.length} participants`));
+    for (const m of info.members) {
+      const row = document.createElement('div');
+      row.className = 'member';
+      if (!m.me) { row.dataset.action = 'profile'; row.dataset.jid = m.jid; }
+      const a = renderAvatar(document, m.jid, m.name, m.me ? '' : avatarURL(m.jid), 36);
+      delete a.dataset.action;
+      row.append(a, infoLine('member-name', m.name || '+' + m.jid.split('@')[0]));
+      if (m.admin) row.append(infoLine('member-admin', 'Admin'));
+      sec.append(row);
+    }
+    body.push(sec);
+  }
+  if (loading) body.push(infoLine('info-label', 'Loading…'));
+  $('info-body').replaceChildren(...body);
+}
+
+$('info-body').addEventListener('click', e => {
+  const t = e.target.closest('[data-action]');
+  if (!t) return;
+  if (t.dataset.action === 'profile') openInfo(t.dataset.jid);
+  if (t.dataset.action === 'avatar-big' && t.querySelector('img')?.naturalWidth) openViewer(avatarURL(t.dataset.jid, true));
+});
+$('info-close').addEventListener('click', () => { $('info').hidden = true; infoFor = null; });
+$('conv-header').addEventListener('click', () => { if (state.open) openInfo(state.open); });
 
 // ---------- forward: pick a chat ----------
 
@@ -704,6 +791,7 @@ const handlers = {
     if (m && m.status !== p.status) { m.status = p.status; renderRows(); }
   },
   toast: p => showToast(p.text),
+  info: p => { if (p.jid === infoFor) renderInfo({ ...p, name: p.name || infoName }, false); },
   typing: p => {
     typingBy.set(p.chat, { state: p.state, sender: p.sender, until: Date.now() + 25000 });
     renderChatList();

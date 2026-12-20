@@ -22,6 +22,33 @@ function el(doc, tag, cls, text, rtl) {
   return e;
 }
 
+// hue picks a stable colour for a JID's initials.
+function hue(s) {
+  let h = 0;
+  for (const ch of s) h = (h * 31 + ch.codePointAt(0)) % 360;
+  return h;
+}
+
+// renderAvatar: the person's initial on a coloured circle, with their
+// picture loaded lazily on top (hidden by CSS if there is none).
+export function renderAvatar(doc, jid, name, url, size) {
+  const a = el(doc, 'div', 'avatar');
+  a.style.width = a.style.height = size + 'px';
+  a.style.background = `hsl(${hue(jid || '')}, 45%, 45%)`;
+  a.dataset.action = 'profile';
+  a.dataset.jid = jid;
+  const initial = [...(name || '').replace(/^[+\s]+/, '')][0] || '?';
+  a.append(el(doc, 'span', 'avatar-initial', initial.toUpperCase()));
+  if (url) {
+    const img = el(doc, 'img');
+    img.loading = 'lazy';
+    img.alt = '';
+    img.src = url;
+    a.append(img);
+  }
+  return a;
+}
+
 export function displayName(chat) {
   if (chat.name) return chat.name;
   const user = chat.jid.split('@')[0];
@@ -37,9 +64,14 @@ export function lastSeenText(ts, now) {
   return day === t ? `last seen today at ${t}` : `last seen ${day} at ${t}`;
 }
 
-export function renderChatRow(doc, chat, now, typing = '') {
+export function renderChatRow(doc, chat, now, typing = '', avatarURL) {
   const row = el(doc, 'div', 'chat-row');
   row.dataset.jid = chat.jid;
+  if (avatarURL) {
+    const av = renderAvatar(doc, chat.jid, displayName(chat), avatarURL(chat.jid), 44);
+    delete av.dataset.action; // the row itself opens the chat
+    row.append(av);
+  }
   const top = el(doc, 'div', 'row-top');
   top.append(el(doc, 'div', 'name', displayName(chat), true),
              el(doc, 'span', 'time', chat.lastTS ? formatTime(chat.lastTS, now) : ''));
@@ -53,7 +85,9 @@ export function renderChatRow(doc, chat, now, typing = '') {
     if (chat.muted) b.classList.add('quiet');
     bottom.append(b);
   }
-  row.append(top, bottom);
+  const body = el(doc, 'div', 'row-body');
+  body.append(top, bottom);
+  row.append(body);
   return row;
 }
 
@@ -119,6 +153,7 @@ function renderMedia(doc, msg, x, mediaURL) {
       const box = el(doc, 'div', 'media media-image');
       box.style.width = w + 'px';
       box.style.height = h + 'px';
+      box.style.aspectRatio = `${w} / ${h}`; // lets CSS shrink it in a narrow pane
       if (x.thumb) box.style.backgroundImage = `url("${x.thumb}")`;
       box.dataset.action = 'view';
       const img = el(doc, 'img');
@@ -142,6 +177,7 @@ function renderMedia(doc, msg, x, mediaURL) {
       const box = el(doc, 'div', 'media media-video');
       box.style.width = w + 'px';
       box.style.height = h + 'px';
+      box.style.aspectRatio = `${w} / ${h}`;
       if (x.thumb) box.style.backgroundImage = `url("${x.thumb}")`;
       box.dataset.action = 'play';
       box.dataset.src = url;
@@ -236,9 +272,13 @@ function renderReactions(doc, reactions) {
   return box;
 }
 
-export function renderMessage(doc, msg, { isGroup = false, now = Date.now(), mediaURL = () => '', names = () => '' } = {}) {
+export function renderMessage(doc, msg, { isGroup = false, now = Date.now(), mediaURL = () => '', names = () => '', avatarURL, showAvatar = false } = {}) {
   const box = el(doc, 'div', 'msg ' + (msg.fromMe ? 'out' : 'in'));
   box.dataset.id = msg.id;
+  if (isGroup && !msg.fromMe && avatarURL) {
+    box.classList.add('grouped');
+    if (showAvatar) box.append(renderAvatar(doc, msg.sender, msg.senderName || names(msg.sender), avatarURL(msg.sender), 30));
+  }
   if (isGroup && !msg.fromMe) box.append(el(doc, 'div', 'sender', msg.senderName || msg.sender.split('@')[0], true));
   if (msg.revoked) {
     box.append(el(doc, 'div', 'text placeholder', '🚫 This message was deleted'));
