@@ -84,6 +84,10 @@ function setConn(s, text) {
 
 // ---------- chat list ----------
 
+// kept by reference: it moves in and out of the chat list
+const searchResults = document.getElementById('search-results');
+searchResults.remove();
+
 function sortedChats() {
   return [...state.chats.values()].sort((a, b) => (b.pinned - a.pinned) || (b.lastTS - a.lastTS));
 }
@@ -114,6 +118,7 @@ function renderChatList() {
     frag.appendChild(row);
   }
   list.replaceChildren(frag);
+  if (q) list.append(searchResults);
 }
 
 // Only the top of the chat list is built; scrolling near the end grows it.
@@ -127,7 +132,46 @@ $('chat-list').addEventListener('scroll', () => {
   }
 }, { passive: true });
 
-$('search').addEventListener('input', renderChatList);
+// Typing in the main search also looks for messages in every chat.
+let globalTimer = 0;
+async function searchAllChats() {
+  const q = $('search').value.trim();
+  searchResults.replaceChildren();
+  if (q.length < 2) return;
+  const found = await window.api_Search('', q) || [];
+  if ($('search').value.trim() !== q) return;
+  const now = Date.now();
+  const rows = [];
+  if (found.length) {
+    const h = document.createElement('div');
+    h.className = 'list-title';
+    h.textContent = 'Messages';
+    rows.push(h);
+  }
+  for (const m of found) {
+    const c = state.chats.get(m.chat);
+    const r = document.createElement('div');
+    r.className = 'find-row';
+    const meta = document.createElement('div');
+    meta.className = 'find-meta';
+    meta.dir = 'auto';
+    meta.textContent = `${c ? displayName(c) : m.chat.split('@')[0]} · ${formatTime(m.ts, now)}`;
+    const t = document.createElement('div');
+    t.className = 'find-text';
+    t.dir = 'auto';
+    t.textContent = (m.fromMe ? 'You: ' : '') + m.text;
+    r.append(meta, t);
+    r.onclick = async () => { await openChat(m.chat); jumpTo(m.id); };
+    rows.push(r);
+  }
+  searchResults.replaceChildren(...rows);
+}
+
+$('search').addEventListener('input', () => {
+  renderChatList();
+  clearTimeout(globalTimer);
+  globalTimer = setTimeout(searchAllChats, 300);
+});
 
 $('chat-list').addEventListener('contextmenu', e => {
   const row = e.target.closest('.chat-row');

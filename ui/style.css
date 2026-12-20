@@ -210,3 +210,5 @@ body { font: 14px "Segoe UI", "Noto Sans Hebrew", sans-serif; background: var(--
 .find-meta { font-size: 12px; color: var(--muted); }
 .find-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; unicode-bidi: plaintext; }
 #conn.stuck { color: #f15c6d; white-space: normal; }
+.list-title { padding: 14px 18px 6px; font-size: 13px; color: var(--accent); }
+#search-results .find-row { padding: 10px 18px; }

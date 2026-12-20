@@ -266,3 +266,13 @@ func TestSearchMessages(t *testing.T) {
 		t.Fatal("blank query")
 	}
 }
+
+func TestSearchAllChats(t *testing.T) {
+	s := open(t)
+	s.UpsertMessage(model.Message{ChatJID: "c", ID: "1", TS: 1, Kind: "text", Text: "pizza here"})
+	s.UpsertMessage(model.Message{ChatJID: "d", ID: "2", TS: 2, Kind: "text", Text: "pizza there"})
+	got, _ := s.SearchMessages("", "pizza", 10)
+	if len(got) != 2 || got[0].ChatJID != "d" || got[1].ChatJID != "c" {
+		t.Fatalf("%+v", got)
+	}
+}

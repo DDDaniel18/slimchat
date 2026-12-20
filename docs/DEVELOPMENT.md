@@ -113,7 +113,8 @@ voice notes · polls (results and voting), locations, contacts, events, group
 invites, business messages · typing / recording indicator, online, last seen ·
 profile pictures and an info panel (contact or group, with participants) · chat
 menu: pin, mute, archive, mark unread (synced), Archived section · date chips ·
-search inside a chat (Ctrl+F) with jump to old messages · a clear message
+search inside a chat (Ctrl+F) and across all chats (main search box, ~50 ms on
+a real database) with jump to old messages · a clear message
 instead of "Connecting…" when the account is banned, the client is outdated or
 the link was opened elsewhere · the log rotates past 2 MB · notifications (muted
 and archived chats stay quiet) · tray · light and dark theme.
@@ -127,7 +128,7 @@ These were tested in demo mode and unit tests only:
 
 ## Ideas for later
 
-- Starred messages; global search across chats
+- Starred messages
 - Link previews when sending; sending stickers
 - Retry for media whose download link expired (old history photos stay as
   placeholders)
