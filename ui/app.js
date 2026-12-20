@@ -1,4 +1,4 @@
-import { renderChatRow, renderMessage, displayName } from './lib/render.js';
+import { renderChatRow, renderMessage, displayName, lastSeenText } from './lib/render.js';
 import { visibleRange, sumRange } from './lib/vlist.js';
 
 const $ = id => document.getElementById(id);
@@ -14,6 +14,8 @@ const api = {
   edit: (chat, id, text) => window.api_Edit(chat, id, text),
   revoke: (chat, id) => window.api_Revoke(chat, id),
   vote: (chat, id, options) => window.api_Vote(chat, id, options),
+  watch: chat => window.api_Watch(chat),
+  typing: (chat, on) => window.api_Typing(chat, on),
   openLocation: (chat, id) => window.api_OpenLocation(chat, id),
 };
 
@@ -91,7 +93,7 @@ function renderChatList() {
   for (const c of sortedChats()) {
     if (c.archived) continue;
     if (q && !displayName(c).toLowerCase().includes(q)) continue;
-    const row = renderChatRow(document, c, now);
+    const row = renderChatRow(document, c, now, typingLabel(c.jid, c.isGroup));
     if (c.jid === state.open) row.classList.add('selected');
     frag.appendChild(row);
   }
@@ -173,7 +175,7 @@ box.addEventListener('scroll', () => {
 });
 
 async function openChat(jid) {
-  if (state.open !== jid) { cancelCompose(); stopRecording(false); }
+  if (state.open !== jid) { cancelCompose(); stopRecording(false); if (myTyping.chat) stopMyTyping(); }
   state.open = jid;
   state.msgs = [];
   state.heights = [];
@@ -181,6 +183,8 @@ async function openChat(jid) {
   state.pinned = true;
   const chat = state.chats.get(jid);
   $('conv-name').textContent = chat ? displayName(chat) : jid;
+  renderHeaderSub();
+  if (chat && !chat.isGroup) api.watch(jid);
   $('empty').hidden = true;
   $('composer').hidden = false;
   renderChatList();
@@ -387,7 +391,7 @@ function autoGrow() {
   input.style.height = 'auto';
   input.style.height = Math.min(input.scrollHeight, 140) + 'px';
 }
-input.addEventListener('input', autoGrow);
+input.addEventListener('input', () => { autoGrow(); if (input.value) noteMyTyping(); });
 input.addEventListener('keydown', e => {
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
     e.preventDefault();
@@ -399,6 +403,7 @@ $('composer').addEventListener('submit', async e => {
   if (stopRecording(true)) return;
   const text = input.value;
   if (!text.trim() || !state.open) return;
+  stopMyTyping();
   const { replyTo, editing } = compose;
   input.value = '';
   autoGrow();
@@ -476,6 +481,53 @@ input.addEventListener('paste', e => {
   sendFiles(files);
 });
 
+// ---------- typing and presence ----------
+
+const typingBy = new Map();   // chat -> { state, sender, until }
+const presenceOf = new Map(); // jid -> { online, lastSeen }
+
+function typingLabel(chat, isGroup) {
+  const t = typingBy.get(chat);
+  if (!t || t.until < Date.now() || t.state === 'paused') return '';
+  const what = t.state === 'recording' ? 'recording audio…' : 'typing…';
+  if (!isGroup) return what;
+  const who = names(t.sender) || '';
+  return who ? `${who} is ${what}` : what;
+}
+
+function renderHeaderSub() {
+  const c = state.chats.get(state.open);
+  if (!c) { $('conv-sub').textContent = ''; return; }
+  const typing = typingLabel(c.jid, c.isGroup);
+  const p = presenceOf.get(c.jid);
+  $('conv-sub').textContent = typing || (c.isGroup ? '' : p ? (p.online ? 'online' : lastSeenText(p.lastSeen, Date.now())) : '');
+  $('conv-sub').classList.toggle('typing', !!typing);
+}
+
+setInterval(() => { // expire stale typing marks (WhatsApp stops after ~25s)
+  let changed = false;
+  for (const [k, t] of typingBy) if (t.until < Date.now()) { typingBy.delete(k); changed = true; }
+  if (changed) { renderChatList(); renderHeaderSub(); }
+}, 2000);
+
+// my own typing: tell the chat at most every 8s while keys come, stop after 5s idle
+let myTyping = { chat: null, sentAt: 0, idle: 0 };
+function noteMyTyping() {
+  if (!state.open) return;
+  const now = Date.now();
+  if (myTyping.chat !== state.open || now - myTyping.sentAt > 8000) {
+    myTyping = { chat: state.open, sentAt: now, idle: myTyping.idle };
+    api.typing(state.open, true);
+  }
+  clearTimeout(myTyping.idle);
+  myTyping.idle = setTimeout(stopMyTyping, 5000);
+}
+function stopMyTyping() {
+  clearTimeout(myTyping.idle);
+  if (myTyping.chat) api.typing(myTyping.chat, false);
+  myTyping = { chat: null, sentAt: 0, idle: 0 };
+}
+
 // ---------- voice notes ----------
 
 const rec = { recorder: null, chunks: [], started: 0, timer: 0, send: false };
@@ -549,6 +601,7 @@ const handlers = {
     if (c.jid === state.open) markReadIfVisible();
   },
   msg: m => {
+    if (!m.fromMe && typingBy.has(m.chat)) { typingBy.delete(m.chat); renderChatList(); if (m.chat === state.open) renderHeaderSub(); }
     if (m.chat !== state.open) return;
     upsertOpenMessage(m);
     if (!m.fromMe) markReadIfVisible();
@@ -559,6 +612,15 @@ const handlers = {
     if (m && m.status !== p.status) { m.status = p.status; renderRows(); }
   },
   toast: p => showToast(p.text),
+  typing: p => {
+    typingBy.set(p.chat, { state: p.state, sender: p.sender, until: Date.now() + 25000 });
+    renderChatList();
+    if (p.chat === state.open) renderHeaderSub();
+  },
+  presence: p => {
+    presenceOf.set(p.jid, { online: p.online, lastSeen: p.lastSeen });
+    if (p.jid === state.open) renderHeaderSub();
+  },
 };
 
 let toastTimer = 0;

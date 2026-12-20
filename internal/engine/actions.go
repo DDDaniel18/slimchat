@@ -152,3 +152,31 @@ func (e *Engine) LocationURL(chat, id string) (string, error) {
 	}
 	return fmt.Sprintf("https://www.google.com/maps/search/?api=1&query=%.6f,%.6f", li.Lat, li.Lng), nil
 }
+
+// Watch asks for a contact's online/last-seen updates (one-to-one chats).
+func (e *Engine) Watch(ctx context.Context, chat string) error {
+	e.mu.Lock()
+	cli := e.cli
+	e.mu.Unlock()
+	j, err := types.ParseJID(chat)
+	if err != nil || cli == nil || j.Server == types.GroupServer {
+		return err
+	}
+	return cli.SubscribePresence(ctx, j)
+}
+
+// Typing tells a chat I am typing (true) or stopped (false).
+func (e *Engine) Typing(ctx context.Context, chat string, typing bool) error {
+	e.mu.Lock()
+	cli := e.cli
+	e.mu.Unlock()
+	j, err := types.ParseJID(chat)
+	if err != nil || cli == nil {
+		return err
+	}
+	state := types.ChatPresencePaused
+	if typing {
+		state = types.ChatPresenceComposing
+	}
+	return cli.SendChatPresence(ctx, j, state, types.ChatPresenceMediaText)
+}

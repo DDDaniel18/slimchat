@@ -184,3 +184,13 @@ test('chat row: pinned and muted marks, grey badge when muted', () => {
   assert.ok(row.find('icon-muted'));
   assert.ok(row.find('badge').classList.contains('quiet'));
 });
+
+test('typing replaces the preview; last seen text', async () => {
+  const { lastSeenText } = await import('../lib/render.js');
+  const row = renderChatRow(fakeDoc, { jid: 'c', name: 'x', lastPreview: 'hi', lastTS: 0, unread: 0 }, Date.now(), 'typing…');
+  assert.equal(row.find('preview').textContent, 'typing…');
+  assert.ok(row.find('preview').classList.contains('typing'));
+  const now = new Date(2026, 11, 20, 18, 0).getTime();
+  assert.equal(lastSeenText(new Date(2026, 11, 20, 14, 2).getTime() / 1000, now), 'last seen today at 14:02');
+  assert.equal(lastSeenText(new Date(2026, 11, 3, 9, 15).getTime() / 1000, now), 'last seen 03/12 at 09:15');
+});

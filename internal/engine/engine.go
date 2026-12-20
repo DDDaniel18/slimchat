@@ -291,6 +291,21 @@ func (e *Engine) handleEvent(evt any) {
 			e.st.SetUnread(jid, 1)
 		}
 		e.emitChat(jid)
+	case *events.ChatPresence:
+		state := "paused"
+		if v.State == types.ChatPresenceComposing {
+			state = "typing"
+			if v.Media == types.ChatPresenceMediaAudio {
+				state = "recording"
+			}
+		}
+		e.sink.Emit("typing", map[string]any{"chat": e.chatKey(v.Chat), "sender": v.Sender.ToNonAD().String(), "state": state})
+	case *events.Presence:
+		var seen int64
+		if !v.LastSeen.IsZero() {
+			seen = v.LastSeen.Unix()
+		}
+		e.sink.Emit("presence", map[string]any{"jid": e.chatKey(v.From), "online": !v.Unavailable, "lastSeen": seen})
 	case *events.Pin:
 		jid := e.chatKey(v.JID)
 		if err := e.st.SetPinned(jid, v.Action.GetPinned()); err == nil {

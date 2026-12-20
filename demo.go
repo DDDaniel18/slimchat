@@ -50,6 +50,7 @@ func (d *demoEngine) SendText(_ context.Context, chat, text, quoted string) (mod
 	}
 	d.sink.Emit("msg", m)
 	go func() { // pretend the other side reads it and answers with a long reply
+		d.sink.Emit("typing", map[string]any{"chat": chat, "sender": chat, "state": "typing"})
 		time.Sleep(700 * time.Millisecond)
 		d.st.SetStatus(chat, m.ID, model.StatusRead)
 		d.sink.Emit("status", map[string]any{"chat": chat, "id": m.ID, "status": model.StatusRead})
@@ -138,6 +139,15 @@ func (d *demoEngine) SendVoice(_ context.Context, chat, path string) error {
 	d.emitMsg(chat, id)
 	return nil
 }
+
+func (d *demoEngine) Watch(_ context.Context, chat string) error {
+	go func() {
+		time.Sleep(300 * time.Millisecond)
+		d.sink.Emit("presence", map[string]any{"jid": chat, "online": false, "lastSeen": time.Now().Add(-25 * time.Minute).Unix()})
+	}()
+	return nil
+}
+func (d *demoEngine) Typing(context.Context, string, bool) error { return nil }
 
 // MediaFile serves generated sample files: a picture for photos and
 // stickers, a beep for voice notes.

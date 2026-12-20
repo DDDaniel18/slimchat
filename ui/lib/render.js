@@ -28,14 +28,24 @@ export function displayName(chat) {
   return chat.jid.endsWith('@s.whatsapp.net') ? '+' + user : user;
 }
 
-export function renderChatRow(doc, chat, now) {
+// lastSeenText: "last seen today at 14:02" / "last seen 03/12 at 09:15".
+export function lastSeenText(ts, now) {
+  if (!ts) return '';
+  const d = new Date(ts * 1000);
+  const t = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  const day = formatTime(ts, now);
+  return day === t ? `last seen today at ${t}` : `last seen ${day} at ${t}`;
+}
+
+export function renderChatRow(doc, chat, now, typing = '') {
   const row = el(doc, 'div', 'chat-row');
   row.dataset.jid = chat.jid;
   const top = el(doc, 'div', 'row-top');
   top.append(el(doc, 'div', 'name', displayName(chat), true),
              el(doc, 'span', 'time', chat.lastTS ? formatTime(chat.lastTS, now) : ''));
   const bottom = el(doc, 'div', 'row-bottom');
-  bottom.append(el(doc, 'div', 'preview', chat.lastPreview || '', true));
+  if (typing) bottom.append(el(doc, 'div', 'preview typing', typing));
+  else bottom.append(el(doc, 'div', 'preview', chat.lastPreview || '', true));
   if (chat.muted) bottom.append(el(doc, 'span', 'icon-muted', '🔇'));
   if (chat.pinned) bottom.append(el(doc, 'span', 'icon-pinned', '📌'));
   if (chat.unread > 0) {

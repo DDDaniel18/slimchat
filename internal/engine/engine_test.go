@@ -589,3 +589,22 @@ func TestPollVotesTallied(t *testing.T) {
 		t.Fatalf("page must carry votes: %+v", page)
 	}
 }
+
+func TestTypingAndPresenceEvents(t *testing.T) {
+	e, _, sink := newTestEngine(t)
+	e.handleEvent(textEvt("A", 100))
+	e.handleEvent(&events.ChatPresence{
+		MessageSource: types.MessageSource{Chat: alice, Sender: alice},
+		State:         types.ChatPresenceComposing, Media: types.ChatPresenceMediaAudio,
+	})
+	p, ok := sink.last["typing"].(map[string]any)
+	if !ok || p["chat"] != alice.String() || p["state"] != "recording" {
+		t.Fatalf("typing %v", sink.last["typing"])
+	}
+	seen := time.Unix(1700000000, 0)
+	e.handleEvent(&events.Presence{From: alice, Unavailable: true, LastSeen: seen})
+	pr, ok := sink.last["presence"].(map[string]any)
+	if !ok || pr["jid"] != alice.String() || pr["online"] != false || pr["lastSeen"] != int64(1700000000) {
+		t.Fatalf("presence %v", sink.last["presence"])
+	}
+}

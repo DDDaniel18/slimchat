@@ -33,6 +33,8 @@ type Engine interface {
 	LocationURL(chat, id string) (string, error)
 	SendFile(ctx context.Context, chat, path, name, caption string) error
 	SendVoice(ctx context.Context, chat, path string) error
+	Watch(ctx context.Context, chat string) error
+	Typing(ctx context.Context, chat string, typing bool) error
 }
 
 // Evaler runs JS in the page (shell.Shell); it does nothing while hidden.
@@ -177,6 +179,29 @@ func (a *API) OpenLocation(chat, id string) error {
 	return exec.Command("rundll32", "url.dll,FileProtocolHandler", u).Start()
 }
 
+// Watch and Typing are best effort: failures only go to the log.
+func (a *API) Watch(chat string) error {
+	go func() {
+		c, cancel := ctx()
+		defer cancel()
+		if err := a.eng.Watch(c, chat); err != nil {
+			log.Printf("bridge: watch: %v", err)
+		}
+	}()
+	return nil
+}
+
+func (a *API) Typing(chat string, typing bool) error {
+	go func() {
+		c, cancel := ctx()
+		defer cancel()
+		if err := a.eng.Typing(c, chat, typing); err != nil {
+			log.Printf("bridge: typing: %v", err)
+		}
+	}()
+	return nil
+}
+
 func (a *API) Pair() error {
 	go func() {
 		if err := a.eng.Pair(context.Background()); err != nil {
@@ -206,6 +231,8 @@ func (a *API) Binds() map[string]any {
 		"api_Edit":         a.Edit,
 		"api_Revoke":       a.Revoke,
 		"api_Vote":         a.Vote,
+		"api_Watch":        a.Watch,
+		"api_Typing":       a.Typing,
 		"api_OpenLocation": a.OpenLocation,
 	}
 }
