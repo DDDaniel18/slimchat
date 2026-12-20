@@ -38,6 +38,32 @@ var ErrBroadcast = errors.New("status updates and broadcast lists are not suppor
 
 func isBroadcast(jid string) bool { return strings.HasSuffix(jid, "@"+types.BroadcastServer) }
 
+// notAChat reports JIDs that are never shown as chats: Status and broadcast
+// lists, Channels and Meta AI (spec non-goals).
+func notAChat(jid string) bool {
+	for _, srv := range []string{types.BroadcastServer, types.NewsletterServer, types.BotServer} {
+		if strings.HasSuffix(jid, "@"+srv) {
+			return true
+		}
+	}
+	return false
+}
+
+// purgeNonChats deletes chats an older build stored for non-chats.
+func (e *Engine) purgeNonChats() {
+	chats, err := e.st.ListChats(100000)
+	if err != nil {
+		return
+	}
+	for _, c := range chats {
+		if notAChat(c.JID) {
+			if err := e.st.DeleteChat(c.JID); err != nil {
+				log.Printf("engine: purge %s: %v", c.JID, err)
+			}
+		}
+	}
+}
+
 type Engine struct {
 	st   *store.Store
 	sink Sink
@@ -110,6 +136,7 @@ func (e *Engine) Start(ctx context.Context) error {
 	if n, err := e.st.FailPending(); err == nil && n > 0 {
 		log.Printf("engine: %d message(s) left pending by the last run marked failed", n)
 	}
+	e.purgeNonChats()
 	e.container = sqlstore.NewWithDB(e.st.DB(), "sqlite3", Logger)
 	if err := e.container.Upgrade(ctx); err != nil {
 		return err
@@ -205,7 +232,7 @@ func (e *Engine) Pair(ctx context.Context) error {
 func (e *Engine) handleEvent(evt any) {
 	switch v := evt.(type) {
 	case *events.Message:
-		if v.Info.Chat.Server == types.BroadcastServer {
+		if notAChat(v.Info.Chat.String()) {
 			return // Status updates and broadcast lists are not chats (spec non-goal)
 		}
 		if v.IsEdit || !displayable(v.Message) {
@@ -458,7 +485,7 @@ func (e *Engine) handleReceipt(r *events.Receipt) {
 func (e *Engine) handleHistory(h *events.HistorySync) {
 	for _, conv := range h.Data.GetConversations() {
 		jid := conv.GetID()
-		if isBroadcast(jid) {
+		if notAChat(jid) {
 			continue
 		}
 		msgs := FromHistory(conv)

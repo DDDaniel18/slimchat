@@ -403,3 +403,27 @@ func TestOwnReadReceiptMarksChatRead(t *testing.T) {
 		t.Fatalf("unread %d after own read receipt, want 0", c.Unread)
 	}
 }
+
+// Channels and Meta AI are non-goals: they never become chats, and ones
+// stored by older builds are removed at startup.
+func TestChannelsAndBotsIgnored(t *testing.T) {
+	e, st, _ := newTestEngine(t)
+	for _, chat := range []types.JID{
+		types.NewJID("120363401880788594", types.NewsletterServer),
+		types.NewJID("1807055946647697", types.BotServer),
+	} {
+		e.handleEvent(evt(chat, chat, &waE2E.Message{Conversation: proto.String("x")}))
+	}
+	if chats, _ := st.ListChats(10); len(chats) != 0 {
+		t.Fatalf("chats=%+v", chats)
+	}
+	// left over from an older build
+	st.UpsertMessage(model.Message{ID: "n1", ChatJID: "1@newsletter", TS: 1, Kind: "text", Text: "x"})
+	st.BumpChat("1@newsletter", 1, "x", true)
+	st.UpsertMessage(model.Message{ID: "a1", ChatJID: alice.String(), TS: 1, Kind: "text", Text: "x"})
+	st.BumpChat(alice.String(), 1, "x", true)
+	e.purgeNonChats()
+	if chats, _ := st.ListChats(10); len(chats) != 1 || chats[0].JID != alice.String() {
+		t.Fatalf("after purge chats=%+v", chats)
+	}
+}

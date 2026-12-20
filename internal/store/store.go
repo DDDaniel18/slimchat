@@ -222,3 +222,22 @@ func (s *Store) SetArchived(jid string, archived bool) error {
 	_, err := s.db.Exec(`UPDATE chats SET archived = ? WHERE jid = ?`, archived, jid)
 	return err
 }
+
+// DeleteChat removes a chat with its messages and reactions.
+func (s *Store) DeleteChat(jid string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, q := range []string{
+		`DELETE FROM reactions WHERE chat_jid = ?`,
+		`DELETE FROM messages WHERE chat_jid = ?`,
+		`DELETE FROM chats WHERE jid = ?`,
+	} {
+		if _, err := tx.Exec(q, jid); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
