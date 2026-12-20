@@ -23,12 +23,19 @@ your account as a "linked device", with its UI drawn by the system WebView2
 ## Features
 
 - Linking by QR code, a chat list with search, and paged history
-- Text messages, replies, reactions, edits and delete for everyone
-- Polls (see results and vote), locations and shared contacts
-- Notifications when the window is not in front. Muted chats stay quiet.
-  Pinned and muted chats follow the phone.
+- Text messages, replies, reactions, edits, forwarding, and delete for
+  everyone or just for me
+- @mentions shown as names, clickable links, and an emoji picker
+- Send photos and files with the button, drag and drop, or paste, and
+  record voice notes
 - Photos, stickers, videos, voice notes and files. Each file downloads the
   first time you view it and is cached on disk.
+- Polls (see results and vote), locations, shared contacts, events and
+  group invites
+- Typing indicator, online and last seen
+- Profile pictures, and an info panel for contacts and groups
+- Pin, mute, archive and mark chats unread. These follow the phone.
+- Notifications when the window is not in front. Muted chats stay quiet.
 - Read state syncs with the phone
 - Light and dark theme that follows Windows
 
