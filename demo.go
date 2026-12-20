@@ -149,6 +149,22 @@ func (d *demoEngine) Watch(_ context.Context, chat string) error {
 }
 func (d *demoEngine) Typing(context.Context, string, bool) error { return nil }
 
+func (d *demoEngine) Forward(_ context.Context, fromChat, id, toChat string) error {
+	src, err := d.st.Message(fromChat, id)
+	if err != nil {
+		return err
+	}
+	m := model.Message{ID: fmt.Sprint("fw", time.Now().UnixNano()), ChatJID: toChat, FromMe: true, TS: time.Now().Unix(),
+		Kind: src.Kind, Text: src.Text, Extra: src.Extra, Forwarded: true, Status: model.StatusSent}
+	d.st.UpsertMessage(m)
+	d.st.BumpChat(toChat, m.TS, m.Text, false)
+	if c, err := d.st.Chat(toChat); err == nil {
+		d.sink.Emit("chat", c)
+	}
+	d.emitMsg(toChat, m.ID)
+	return nil
+}
+
 // MediaFile serves generated sample files: a picture for photos and
 // stickers, a beep for voice notes.
 func (d *demoEngine) MediaFile(_ context.Context, chat, id string) (string, string, error) {

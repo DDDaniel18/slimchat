@@ -27,6 +27,7 @@
     <div id="messages"><div id="pad-top"></div><div id="rows"></div><div id="pad-bottom"></div></div>
     <div id="compose-bar" hidden><div class="bar-body"><div id="bar-label"></div><div id="bar-text" dir="auto"></div></div><button id="bar-close" type="button" title="Cancel">✕</button></div>
     <form id="composer" hidden>
+      <button id="emoji-btn" type="button" title="Emoji">😊</button>
       <button id="attach" type="button" title="Send a photo or file">📎</button>
       <input id="file" type="file" multiple hidden>
       <textarea id="input" rows="1" dir="auto" placeholder="Type a message"></textarea>
@@ -39,6 +40,9 @@
 </div>
 <div id="viewer" hidden></div>
 <div id="menu" hidden></div>
+<div id="emoji-panel" hidden></div>
+<div id="picker" hidden><div class="picker-box"><div class="picker-head">Forward to<button id="picker-close" type="button">✕</button></div>
+<input id="picker-search" type="search" placeholder="Search" dir="auto" autocomplete="off"><div id="picker-list"></div></div></div>
 <div id="drop" hidden>Drop to send</div>
 <div id="toast" hidden></div>
 </body>

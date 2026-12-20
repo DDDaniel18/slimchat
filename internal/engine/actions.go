@@ -7,10 +7,13 @@ import (
 	"fmt"
 	"time"
 
+	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/types"
 	"google.golang.org/protobuf/proto"
 
 	"go.mau.fi/whatsmeow/proto/waE2E"
+
+	"slimchat/internal/model"
 )
 
 // ErrTooOld: WhatsApp only allows edits within 15 minutes.
@@ -179,4 +182,86 @@ func (e *Engine) Typing(ctx context.Context, chat string, typing bool) error {
 		state = types.ChatPresenceComposing
 	}
 	return cli.SendChatPresence(ctx, j, state, types.ChatPresenceMediaText)
+}
+
+// ErrCannotForward: the message kind cannot be forwarded from here.
+var ErrCannotForward = errors.New("this message cannot be forwarded")
+
+// forwardContent builds the message to send when forwarding m (with its
+// stored media blob). Media is re-sent from the same upload, so nothing is
+// downloaded or uploaded again.
+func forwardContent(m model.Message, blob []byte) (*waE2E.Message, error) {
+	fwd := &waE2E.ContextInfo{IsForwarded: proto.Bool(true), ForwardingScore: proto.Uint32(1)}
+	if m.Revoked {
+		return nil, ErrCannotForward
+	}
+	if m.Kind == "text" {
+		return &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: proto.String(m.Text), ContextInfo: fwd}}, nil
+	}
+	if len(blob) == 0 {
+		return nil, ErrCannotForward
+	}
+	var msg waE2E.Message
+	if err := proto.Unmarshal(blob, &msg); err != nil {
+		return nil, err
+	}
+	d := downloadable(&msg)
+	if d == nil || d.GetDirectPath() == "" || d.GetDirectPath() == "pending" || len(d.GetMediaKey()) == 0 {
+		return nil, ErrCannotForward
+	}
+	switch {
+	case msg.ImageMessage != nil:
+		msg.ImageMessage.ContextInfo = fwd
+	case msg.VideoMessage != nil:
+		msg.VideoMessage.ContextInfo = fwd
+	case msg.AudioMessage != nil:
+		msg.AudioMessage.ContextInfo = fwd
+	case msg.StickerMessage != nil:
+		msg.StickerMessage.ContextInfo = fwd
+	case msg.DocumentMessage != nil:
+		msg.DocumentMessage.ContextInfo = fwd
+	}
+	return &msg, nil
+}
+
+// Forward sends a copy of a stored message to another chat.
+func (e *Engine) Forward(ctx context.Context, fromChat, id, toChat string) error {
+	if notAChat(toChat) {
+		return ErrBroadcast
+	}
+	e.mu.Lock()
+	cli := e.cli
+	e.mu.Unlock()
+	if cli == nil || cli.Store.ID == nil {
+		return errors.New("not linked")
+	}
+	src, err := e.st.Message(fromChat, id)
+	if err != nil {
+		return err
+	}
+	blob, _ := e.st.MediaBlob(fromChat, id)
+	msg, err := forwardContent(src, blob)
+	if err != nil {
+		return err
+	}
+	to, err := types.ParseJID(toChat)
+	if err != nil {
+		return err
+	}
+	m := model.Message{
+		ID: cli.GenerateMessageID(), ChatJID: toChat, SenderJID: cli.Store.ID.ToNonAD().String(),
+		FromMe: true, TS: time.Now().Unix(), Kind: src.Kind, Text: src.Text, Extra: src.Extra,
+		Forwarded: true, Status: model.StatusPending,
+	}
+	if src.Kind != "text" {
+		m.Media, _ = proto.Marshal(msg)
+	}
+	e.storeMessage(m, false, to.Server == types.GroupServer)
+	if _, err := cli.SendMessage(ctx, to, msg, whatsmeow.SendRequestExtra{ID: m.ID}); err != nil {
+		e.markFailed(toChat, m.ID)
+		return err
+	}
+	e.st.SetStatus(toChat, m.ID, model.StatusSent)
+	e.sink.Emit("status", map[string]any{"chat": toChat, "id": m.ID, "status": model.StatusSent})
+	return nil
 }

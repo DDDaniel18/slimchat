@@ -59,6 +59,30 @@ export function renderChatRow(doc, chat, now, typing = '') {
 
 const TICKS = { [-1]: ['tick-failed', '⚠ not sent'], 1: ['tick-sent', '✓'], 2: ['tick-delivered', '✓✓'], 3: ['tick-read', '✓✓'] };
 
+const TOKEN = /(https?:\/\/[^\s<>"]+[^\s<>".,;:!?)\]'])|@(\d{5,20})/g;
+
+// renderText fills el with the message text as text nodes, turning
+// @mentions into names and links into clickable spans. Nothing is ever
+// parsed as HTML.
+function renderText(doc, node, text, mentions) {
+  let last = 0;
+  for (const m of text.matchAll(TOKEN)) {
+    if (m[2] && !mentions[m[2]]) continue;
+    if (m.index > last) node.appendChild(doc.createTextNode(text.slice(last, m.index)));
+    if (m[1]) {
+      const a = el(doc, 'span', 'link', m[1]);
+      a.dataset.action = 'url';
+      a.dataset.url = m[1];
+      node.appendChild(a);
+    } else {
+      node.appendChild(el(doc, 'span', 'mention', '@' + mentions[m[2]]));
+    }
+    last = m.index + m[0].length;
+  }
+  if (last === 0) { node.textContent = text; return; }
+  if (last < text.length) node.appendChild(doc.createTextNode(text.slice(last)));
+}
+
 function extraOf(msg) {
   try { return JSON.parse(msg.extra || '{}') || {}; } catch { return {}; }
 }
@@ -238,8 +262,9 @@ export function renderMessage(doc, msg, { isGroup = false, now = Date.now(), med
     box.append(renderMedia(doc, msg, extraOf(msg), mediaURL));
   }
   if ((msg.text && msg.kind !== 'poll') || !MEDIA_KINDS.has(msg.kind)) {
-    const text = el(doc, 'div', 'text', msg.text, true);
-    if (msg.kind === 'unsupported') text.classList.add('placeholder');
+    const text = el(doc, 'div', 'text', undefined, true);
+    if (msg.kind === 'unsupported') { text.classList.add('placeholder'); text.textContent = msg.text; }
+    else renderText(doc, text, msg.text || '', msg.kind === 'text' ? (extraOf(msg).mentions || {}) : {});
     box.append(text);
   }
   const meta = el(doc, 'div', 'meta');

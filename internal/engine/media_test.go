@@ -12,6 +12,8 @@ import (
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"google.golang.org/protobuf/proto"
+
+	"slimchat/internal/model"
 )
 
 func TestMediaCacheDownloadsOnce(t *testing.T) {
@@ -62,5 +64,26 @@ func TestMediaCacheKeepsDocumentExtension(t *testing.T) {
 	p, err := c.path(context.Background(), blob, "application/octet-stream", "Report.DOCX")
 	if err != nil || p[len(p)-5:] != ".docx" {
 		t.Fatalf("p=%q err=%v", p, err)
+	}
+}
+
+func TestForwardContent(t *testing.T) {
+	txt, err := forwardContent(model.Message{Kind: "text", Text: "hi"}, nil)
+	if err != nil || txt.GetExtendedTextMessage().GetText() != "hi" || !txt.GetExtendedTextMessage().GetContextInfo().GetIsForwarded() {
+		t.Fatalf("text: %v %v", txt, err)
+	}
+	blob, _ := proto.Marshal(&waE2E.Message{ImageMessage: &waE2E.ImageMessage{DirectPath: proto.String("/v/x"), MediaKey: []byte{1}, Caption: proto.String("c")}})
+	img, err := forwardContent(model.Message{Kind: "image"}, blob)
+	if err != nil || !img.GetImageMessage().GetContextInfo().GetIsForwarded() || img.GetImageMessage().GetDirectPath() != "/v/x" {
+		t.Fatalf("image: %v %v", img, err)
+	}
+	pending, _ := proto.Marshal(&waE2E.Message{DocumentMessage: &waE2E.DocumentMessage{DirectPath: proto.String("pending")}})
+	for _, c := range []struct {
+		m    model.Message
+		blob []byte
+	}{{model.Message{Kind: "image"}, pending}, {model.Message{Kind: "poll"}, nil}, {model.Message{Kind: "text", Revoked: true}, nil}} {
+		if _, err := forwardContent(c.m, c.blob); err != ErrCannotForward {
+			t.Errorf("%+v: err %v", c.m, err)
+		}
 	}
 }

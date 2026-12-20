@@ -17,6 +17,7 @@ const api = {
   watch: chat => window.api_Watch(chat),
   typing: (chat, on) => window.api_Typing(chat, on),
   openLocation: (chat, id) => window.api_OpenLocation(chat, id),
+  forward: (from, id, to) => window.api_Forward(from, id, to),
 };
 
 // names resolves a JID to a display name from what the page knows.
@@ -246,6 +247,7 @@ $('rows').addEventListener('click', e => {
     case 'open': api.openMedia(m.chat, m.id); break;
     case 'jump': jumpTo(target.dataset.target); break;
     case 'map': api.openLocation(m.chat, m.id); break;
+    case 'url': window.api_OpenURL(target.dataset.url); break;
     case 'vote': {
       let max = 0;
       try { max = JSON.parse(m.extra).max || 0; } catch {}
@@ -322,6 +324,7 @@ function openMenu(m, x, y) {
     }
     items.push(row);
     items.push(['Reply', () => startReply(m)]);
+    if (!['poll', 'location', 'contact', 'unsupported'].includes(m.kind)) items.push(['Forward', () => openPicker(m)]);
     if (m.text) items.push(['Copy', () => navigator.clipboard.writeText(m.text)]);
     if (['image', 'video', 'document', 'audio', 'ptt'].includes(m.kind)) items.push(['Open file', () => api.openMedia(m.chat, m.id)]);
     if (m.fromMe && m.kind === 'text' && Date.now() / 1000 - m.ts < EDIT_WINDOW) items.push(['Edit', () => startEdit(m)]);
@@ -349,7 +352,7 @@ $('rows').addEventListener('contextmenu', e => {
   openMenu(m, e.clientX, e.clientY);
 });
 document.addEventListener('mousedown', e => { if (!$('menu').hidden && !$('menu').contains(e.target)) closeMenu(); });
-document.addEventListener('keydown', e => { if (e.key === 'Escape') { closeMenu(); cancelCompose(); } });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { closeMenu(); cancelCompose(); closePicker(); } });
 box.addEventListener('scroll', closeMenu, { passive: true });
 
 // reply / edit bar above the composer
@@ -481,6 +484,94 @@ input.addEventListener('paste', e => {
   sendFiles(files);
 });
 
+// ---------- forward: pick a chat ----------
+
+let forwarding = null;
+function renderPicker() {
+  const q = $('picker-search').value.trim().toLowerCase();
+  const now = Date.now();
+  const frag = document.createDocumentFragment();
+  for (const c of sortedChats()) {
+    if (c.archived || (q && !displayName(c).toLowerCase().includes(q))) continue;
+    frag.appendChild(renderChatRow(document, { ...c, unread: 0 }, now));
+  }
+  $('picker-list').replaceChildren(frag);
+}
+function openPicker(m) {
+  forwarding = m;
+  $('picker-search').value = '';
+  renderPicker();
+  $('picker').hidden = false;
+  $('picker-search').focus();
+}
+function closePicker() { $('picker').hidden = true; forwarding = null; }
+$('picker-search').addEventListener('input', renderPicker);
+$('picker-close').addEventListener('click', closePicker);
+$('picker').addEventListener('mousedown', e => { if (e.target === $('picker')) closePicker(); });
+$('picker-list').addEventListener('click', e => {
+  const row = e.target.closest('.chat-row');
+  if (!row || !forwarding) return;
+  const m = forwarding;
+  const to = state.chats.get(row.dataset.jid);
+  closePicker();
+  api.forward(m.chat, m.id, row.dataset.jid);
+  showToast('Forwarded to ' + (to ? displayName(to) : 'chat'));
+});
+
+// ---------- emoji picker ----------
+
+const EMOJI = ('😀 😃 😄 😁 😆 😅 😂 🤣 😊 😇 🙂 😉 😌 😍 🥰 😘 😗 😋 😛 😜 🤪 😝 🤗 🤭 🤫 🤔 🤐 😐 😑 😶 😏 😒 🙄 😬 😮‍💨 ' +
+  '😔 😪 😴 😷 🤒 🤕 🤢 🥵 🥶 😵 🤯 🥳 😎 🤓 🧐 😕 😟 🙁 😮 😯 😲 😳 🥺 😦 😧 😨 😰 😥 😢 😭 😱 😖 😣 😞 😓 😩 😫 😤 😡 😠 🤬 ' +
+  '👍 👎 👌 ✌️ 🤞 🤟 🤙 👋 👏 🙌 🙏 💪 👀 🫶 ❤️ 🧡 💛 💚 💙 💜 🖤 🤍 💔 💯 🔥 ✨ ⭐ 🎉 🎊 🎁 🎂 ☕ 🍕 🍔 🍟 🍫 ' +
+  '⚽ 🏀 🚗 ✈️ 🏠 📷 📱 💻 ⏰ 📌 ✅ ❌ ❗ ❓ 💤 🙈 🙉 🙊 🐶 🐱 🌹 🌸 🌞 🌙 🌈 ☀️ 🌧️ ❄️').split(' ');
+
+function recentEmoji() {
+  try { return JSON.parse(localStorage.getItem('recentEmoji') || '[]'); } catch { return []; }
+}
+
+function insertEmoji(e) {
+  const at = input.selectionStart ?? input.value.length;
+  input.value = input.value.slice(0, at) + e + input.value.slice(input.selectionEnd ?? at);
+  input.selectionStart = input.selectionEnd = at + e.length;
+  autoGrow();
+  input.focus();
+  const recent = [e, ...recentEmoji().filter(x => x !== e)].slice(0, 16);
+  localStorage.setItem('recentEmoji', JSON.stringify(recent));
+}
+
+function openEmojiPanel() {
+  const panel = $('emoji-panel');
+  const recent = recentEmoji();
+  const section = (title, list) => {
+    const h = document.createElement('div');
+    h.className = 'emoji-title';
+    h.textContent = title;
+    const grid = document.createElement('div');
+    grid.className = 'emoji-grid';
+    for (const e of list) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = e;
+      b.onclick = () => insertEmoji(e);
+      grid.append(b);
+    }
+    return [h, grid];
+  };
+  panel.replaceChildren(...(recent.length ? section('Recent', recent) : []), ...section('Smileys and more', EMOJI));
+  const r = $('emoji-btn').getBoundingClientRect();
+  panel.style.left = r.left + 'px';
+  panel.style.bottom = (innerHeight - r.top + 6) + 'px';
+  panel.hidden = false;
+}
+
+$('emoji-btn').addEventListener('click', e => {
+  e.stopPropagation();
+  if ($('emoji-panel').hidden) openEmojiPanel(); else $('emoji-panel').hidden = true;
+});
+document.addEventListener('mousedown', e => {
+  if (!$('emoji-panel').hidden && !$('emoji-panel').contains(e.target) && e.target !== $('emoji-btn')) $('emoji-panel').hidden = true;
+});
+
 // ---------- typing and presence ----------
 
 const typingBy = new Map();   // chat -> { state, sender, until }
@@ -534,6 +625,7 @@ const rec = { recorder: null, chunks: [], started: 0, timer: 0, send: false };
 
 function setRecording(on) {
   $('recbar').hidden = !on;
+  $('emoji-btn').hidden = on;
   $('input').hidden = on;
   $('attach').hidden = on;
   $('mic').hidden = on;

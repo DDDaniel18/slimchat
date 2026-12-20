@@ -1,4 +1,11 @@
 // Minimal DOM stand-in: records what render.js sets, and flags any innerHTML use.
+export class FakeText {
+  constructor(t) { this._text = String(t); this.children = []; this.className = ''; this.innerHTMLUsed = false; this.dataset = {}; }
+  get textContent() { return this._text; }
+  get classList() { return { contains: () => false, add() {} }; }
+  all() { return [this]; }
+}
+
 export class FakeEl {
   constructor(tag) {
     this.tagName = tag.toUpperCase();
@@ -30,4 +37,4 @@ export class FakeEl {
   find(cls) { return this.all().find(e => e.classList.contains(cls)); }
 }
 
-export const fakeDoc = { createElement: tag => new FakeEl(tag) };
+export const fakeDoc = { createElement: tag => new FakeEl(tag), createTextNode: t => new FakeText(t) };

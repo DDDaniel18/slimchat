@@ -86,6 +86,9 @@ type Engine struct {
 
 	media *mediaCache // nil until SetMediaDir
 
+	// nameOf resolves a JID to a display name for @mentions (tests replace it).
+	nameOf func(jid string) string
+
 	// OnIncoming, if set, is called for each new live message from someone
 	// else in a chat that is not muted (for notifications).
 	OnIncoming func(chat model.Chat, m model.Message)
@@ -261,6 +264,7 @@ func (e *Engine) handleEvent(evt any) {
 		}
 		m := FromMessageEvent(v)
 		m.ChatJID = e.chatKey(v.Info.Chat)
+		e.resolveMentions(&m, v.Message)
 		e.storeMessage(m, !v.Info.IsFromMe, v.Info.IsGroup)
 	case *events.Receipt:
 		e.handleReceipt(v)
@@ -844,4 +848,33 @@ func (e *Engine) applyVote(chat, pollID, sender string, v *events.Message) {
 		return
 	}
 	e.emitUpdated(chat, pollID)
+}
+
+// resolveMentions records the display names of @mentioned people in a text
+// message's Extra ({"mentions":{"<digits>":"Name"}}).
+func (e *Engine) resolveMentions(m *model.Message, msg *waE2E.Message) {
+	if m.Kind != "text" || m.Extra != "" {
+		return
+	}
+	jids := msg.GetExtendedTextMessage().GetContextInfo().GetMentionedJID()
+	if len(jids) == 0 {
+		return
+	}
+	name := e.nameOf
+	if name == nil {
+		name = e.ChatName
+	}
+	mentions := map[string]string{}
+	for _, j := range jids {
+		user, _, _ := strings.Cut(j, "@")
+		if n := name(j); n != "" && !strings.HasPrefix(n, "+") {
+			mentions[user] = n
+		}
+	}
+	if len(mentions) == 0 {
+		return
+	}
+	if b, err := json.Marshal(map[string]any{"mentions": mentions}); err == nil {
+		m.Extra = string(b)
+	}
 }

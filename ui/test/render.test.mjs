@@ -194,3 +194,15 @@ test('typing replaces the preview; last seen text', async () => {
   assert.equal(lastSeenText(new Date(2026, 11, 20, 14, 2).getTime() / 1000, now), 'last seen today at 14:02');
   assert.equal(lastSeenText(new Date(2026, 11, 3, 9, 15).getTime() / 1000, now), 'last seen 03/12 at 09:15');
 });
+
+test('mentions become names, links become clickable, never via innerHTML', () => {
+  const m = { ...base, text: '@972500000002 תראה https://example.com/a?b=1 וגם @123', extra: '{"mentions":{"972500000002":"Bob"}}' };
+  const el = renderMessage(fakeDoc, m, {});
+  const t = el.find('text');
+  assert.equal(t.textContent, '@Bob תראה https://example.com/a?b=1 וגם @123');
+  assert.equal(el.find('mention').textContent, '@Bob');
+  const a = el.find('link');
+  assert.equal(a.dataset.action, 'url');
+  assert.equal(a.dataset.url, 'https://example.com/a?b=1');
+  assert.ok(el.all().every(e => !e.innerHTMLUsed));
+});

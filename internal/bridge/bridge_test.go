@@ -85,6 +85,7 @@ func (f *fakeEngine) SendFile(ctx context.Context, chat, path, name, caption str
 func (f *fakeEngine) SendVoice(ctx context.Context, chat, path string) error { return nil }
 func (f *fakeEngine) Watch(ctx context.Context, chat string) error           { return nil }
 func (f *fakeEngine) Typing(ctx context.Context, chat string, on bool) error { return nil }
+func (f *fakeEngine) Forward(ctx context.Context, a, b, c string) error      { return nil }
 func (f *fakeEngine) MediaFile(ctx context.Context, chat, id string) (string, string, error) {
 	if f.media == "" || id != "m1" {
 		return "", "", errors.New("no media")
@@ -241,5 +242,18 @@ func TestUploadStreamsToEngine(t *testing.T) {
 	h.ServeHTTP(rec, httptest.NewRequest("GET", "/upload?chat=c", nil))
 	if rec.Code != 405 {
 		t.Fatalf("GET: %d", rec.Code)
+	}
+}
+
+func TestSafeURL(t *testing.T) {
+	for _, u := range []string{"https://example.com/a?b=1", "http://x.co"} {
+		if !safeURL(u) {
+			t.Errorf("%s refused", u)
+		}
+	}
+	for _, u := range []string{"file:///C:/Windows/System32/calc.exe", "javascript:alert(1)", "C:\\x.exe", "ms-settings:", "https://", "https://a.com/\"x"} {
+		if safeURL(u) {
+			t.Errorf("%s allowed", u)
+		}
 	}
 }

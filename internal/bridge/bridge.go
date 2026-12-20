@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"net/url"
 	"os/exec"
 	"strings"
 	"sync"
@@ -35,6 +36,7 @@ type Engine interface {
 	SendVoice(ctx context.Context, chat, path string) error
 	Watch(ctx context.Context, chat string) error
 	Typing(ctx context.Context, chat string, typing bool) error
+	Forward(ctx context.Context, fromChat, id, toChat string) error
 }
 
 // Evaler runs JS in the page (shell.Shell); it does nothing while hidden.
@@ -202,6 +204,25 @@ func (a *API) Typing(chat string, typing bool) error {
 	return nil
 }
 
+// OpenURL opens a link from a message in the default browser. Only http and
+// https links are opened, so a message can never start a program or open a
+// local file.
+func (a *API) OpenURL(raw string) error {
+	if !safeURL(raw) {
+		return errors.New("only web links can be opened")
+	}
+	return exec.Command("rundll32", "url.dll,FileProtocolHandler", raw).Start()
+}
+
+func safeURL(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" && !strings.ContainsAny(raw, "\"\r\n")
+}
+
+func (a *API) Forward(fromChat, id, toChat string) error {
+	return a.background("forward", func(c context.Context) error { return a.eng.Forward(c, fromChat, id, toChat) })
+}
+
 func (a *API) Pair() error {
 	go func() {
 		if err := a.eng.Pair(context.Background()); err != nil {
@@ -232,6 +253,8 @@ func (a *API) Binds() map[string]any {
 		"api_Revoke":       a.Revoke,
 		"api_Vote":         a.Vote,
 		"api_Watch":        a.Watch,
+		"api_OpenURL":      a.OpenURL,
+		"api_Forward":      a.Forward,
 		"api_Typing":       a.Typing,
 		"api_OpenLocation": a.OpenLocation,
 	}

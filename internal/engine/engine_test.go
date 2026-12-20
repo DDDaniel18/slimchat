@@ -608,3 +608,24 @@ func TestTypingAndPresenceEvents(t *testing.T) {
 		t.Fatalf("presence %v", sink.last["presence"])
 	}
 }
+
+// "@972500000002 hi" shows as "@Bob hi": the engine stores who each
+// @number is, resolved from contacts, for the UI to swap in.
+func TestMentionsResolved(t *testing.T) {
+	e, st, _ := newTestEngine(t)
+	e.nameOf = func(jid string) string {
+		if jid == bob.String() {
+			return "Bob"
+		}
+		return ""
+	}
+	ev := evt(group, alice, &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{
+		Text:        proto.String("@972500000002 בוא"),
+		ContextInfo: &waE2E.ContextInfo{MentionedJID: []string{bob.String()}},
+	}})
+	e.handleEvent(ev)
+	m, _ := st.Message(group.String(), "M1")
+	if m.Extra != `{"mentions":{"972500000002":"Bob"}}` {
+		t.Fatalf("extra %q", m.Extra)
+	}
+}
