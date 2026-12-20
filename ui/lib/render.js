@@ -64,6 +64,25 @@ export function lastSeenText(ts, now) {
   return day === t ? `last seen today at ${t}` : `last seen ${day} at ${t}`;
 }
 
+const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+// dayLabel names the day of ts as WhatsApp's date chips do.
+export function dayLabel(ts, now) {
+  const d = new Date(ts * 1000);
+  const start = new Date(now); start.setHours(0, 0, 0, 0);
+  const day = new Date(d); day.setHours(0, 0, 0, 0);
+  const diff = Math.round((start - day) / 86400000);
+  if (diff === 0) return 'Today';
+  if (diff === 1) return 'Yesterday';
+  if (diff > 1 && diff < 7) return DAYS[d.getDay()];
+  return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}`;
+}
+
+// sameDay: whether two unix times fall on the same local day.
+export function sameDay(a, b) {
+  return new Date(a * 1000).toDateString() === new Date(b * 1000).toDateString();
+}
+
 export function renderChatRow(doc, chat, now, typing = '', avatarURL) {
   const row = el(doc, 'div', 'chat-row');
   row.dataset.jid = chat.jid;
@@ -272,9 +291,13 @@ function renderReactions(doc, reactions) {
   return box;
 }
 
-export function renderMessage(doc, msg, { isGroup = false, now = Date.now(), mediaURL = () => '', names = () => '', avatarURL, showAvatar = false } = {}) {
+export function renderMessage(doc, msg, { isGroup = false, now = Date.now(), mediaURL = () => '', names = () => '', avatarURL, showAvatar = false, day = '' } = {}) {
   const box = el(doc, 'div', 'msg ' + (msg.fromMe ? 'out' : 'in'));
   box.dataset.id = msg.id;
+  if (day) {
+    box.classList.add('new-day');
+    box.append(el(doc, 'div', 'day-chip', day));
+  }
   const more = el(doc, 'span', 'msg-more', '˅');
   more.dataset.action = 'more';
   more.title = 'Menu';

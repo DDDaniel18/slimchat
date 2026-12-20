@@ -228,3 +228,19 @@ test('group message shows the sender avatar only when asked (first of a run)', (
   assert.equal(next.find('avatar'), undefined);
   assert.ok(next.classList.contains('grouped'));
 });
+
+test('day labels: today, yesterday, weekday, full date', async () => {
+  const { dayLabel } = await import('../lib/render.js');
+  const now = new Date(2026, 11, 20, 18, 0).getTime();
+  const at = (d, h = 10) => new Date(2026, 11, d, h).getTime() / 1000;
+  assert.equal(dayLabel(at(20), now), 'Today');
+  assert.equal(dayLabel(at(19, 23), now), 'Yesterday');
+  assert.equal(dayLabel(at(16), now), 'Wednesday');
+  assert.equal(dayLabel(new Date(2025, 0, 5).getTime() / 1000, now), '05/01/2025');
+});
+
+test('a message that starts a day carries the date chip', () => {
+  const el = renderMessage(fakeDoc, base, { day: 'Today' });
+  assert.equal(el.find('day-chip').textContent, 'Today');
+  assert.equal(renderMessage(fakeDoc, base, {}).find('day-chip'), undefined);
+});

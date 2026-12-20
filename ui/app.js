@@ -1,4 +1,4 @@
-import { renderChatRow, renderMessage, displayName, lastSeenText, renderAvatar, formatTime } from './lib/render.js';
+import { renderChatRow, renderMessage, displayName, lastSeenText, renderAvatar, formatTime, dayLabel, sameDay } from './lib/render.js';
 import { visibleRange, sumRange } from './lib/vlist.js';
 
 const $ = id => document.getElementById(id);
@@ -163,8 +163,10 @@ function renderRows() {
   const frag = document.createDocumentFragment();
   for (let i = start; i < end; i++) {
     const m = state.msgs[i], prev = state.msgs[i - 1];
-    const showAvatar = !prev || prev.fromMe || prev.sender !== m.sender;
-    const el = renderMessage(document, m, { isGroup: chat.isGroup, now, mediaURL, names, avatarURL, showAvatar });
+    const newDay = !prev || !sameDay(prev.ts, m.ts);
+    const showAvatar = newDay || prev.fromMe || prev.sender !== m.sender;
+    const day = newDay ? dayLabel(m.ts, now) : '';
+    const el = renderMessage(document, m, { isGroup: chat.isGroup, now, mediaURL, names, avatarURL, showAvatar, day });
     el.dataset.index = i;
     frag.appendChild(el);
   }
