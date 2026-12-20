@@ -82,6 +82,7 @@ func (f *fakeEngine) SendFile(ctx context.Context, chat, path, name, caption str
 	f.uploaded <- name + ":" + caption + ":" + string(b)
 	return nil
 }
+func (f *fakeEngine) SendVoice(ctx context.Context, chat, path string) error { return nil }
 func (f *fakeEngine) MediaFile(ctx context.Context, chat, id string) (string, string, error) {
 	if f.media == "" || id != "m1" {
 		return "", "", errors.New("no media")

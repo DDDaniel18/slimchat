@@ -173,7 +173,7 @@ box.addEventListener('scroll', () => {
 });
 
 async function openChat(jid) {
-  if (state.open !== jid) cancelCompose();
+  if (state.open !== jid) { cancelCompose(); stopRecording(false); }
   state.open = jid;
   state.msgs = [];
   state.heights = [];
@@ -396,6 +396,7 @@ input.addEventListener('keydown', e => {
 });
 $('composer').addEventListener('submit', async e => {
   e.preventDefault();
+  if (stopRecording(true)) return;
   const text = input.value;
   if (!text.trim() || !state.open) return;
   const { replyTo, editing } = compose;
@@ -474,6 +475,65 @@ input.addEventListener('paste', e => {
   e.preventDefault();
   sendFiles(files);
 });
+
+// ---------- voice notes ----------
+
+const rec = { recorder: null, chunks: [], started: 0, timer: 0, send: false };
+
+function setRecording(on) {
+  $('recbar').hidden = !on;
+  $('input').hidden = on;
+  $('attach').hidden = on;
+  $('mic').hidden = on;
+}
+
+async function startRecording() {
+  if (rec.recorder || !state.open) return;
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
+  } catch (e) {
+    showToast('No microphone access');
+    return;
+  }
+  const chat = state.open;
+  const r = new MediaRecorder(stream, { mimeType: 'audio/webm;codecs=opus', audioBitsPerSecond: 32000 });
+  rec.recorder = r;
+  rec.chunks = [];
+  rec.send = false;
+  rec.started = Date.now();
+  r.ondataavailable = e => { if (e.data.size) rec.chunks.push(e.data); };
+  r.onstop = async () => {
+    stream.getTracks().forEach(t => t.stop());
+    clearInterval(rec.timer);
+    setRecording(false);
+    const blob = new Blob(rec.chunks, { type: 'audio/webm' });
+    rec.recorder = null;
+    rec.chunks = [];
+    if (!rec.send || Date.now() - rec.started < 800) return; // cancelled or a slip of the finger
+    try {
+      const res = await fetch(`upload?voice=1&chat=${encodeURIComponent(chat)}&name=voice.webm`, { method: 'POST', body: blob });
+      if (!res.ok) showToast('Could not send the voice message');
+    } catch { showToast('Could not send the voice message'); }
+  };
+  r.start(1000);
+  setRecording(true);
+  $('rec-time').textContent = '0:00';
+  rec.timer = setInterval(() => {
+    const s = Math.floor((Date.now() - rec.started) / 1000);
+    $('rec-time').textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  }, 250);
+}
+
+function stopRecording(send) {
+  if (!rec.recorder) return false;
+  rec.send = send;
+  rec.recorder.stop();
+  return true;
+}
+
+$('mic').addEventListener('click', startRecording);
+$('rec-cancel').addEventListener('click', () => stopRecording(false));
 
 // ---------- events from Go ----------
 

@@ -17,6 +17,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"slimchat/internal/model"
+	"slimchat/internal/opus"
 
 	"image"
 	_ "image/gif" // decoders for photos sent from the PC
@@ -39,7 +40,8 @@ var ErrTooBig = errors.New("file is larger than 100 MB")
 // outgoing describes a file prepared for sending.
 type outgoing struct {
 	path   string // file to upload (a converted JPEG for non-JPEG photos)
-	kind   string // image, video, audio, document
+	kind   string // image, video, audio, ptt (voice note), document
+	secs   int
 	mime   string
 	name   string
 	w, h   int
@@ -214,6 +216,53 @@ func (e *Engine) SendFile(ctx context.Context, chatJID, path, name, caption stri
 		os.Remove(path)
 		return err
 	}
+	return e.sendOutgoing(ctx, cli, to, chatJID, o, caption)
+}
+
+// SendVoice sends a voice note recorded by the page (WebM Opus at path),
+// repackaged as Ogg Opus like WhatsApp's own voice notes.
+func (e *Engine) SendVoice(ctx context.Context, chatJID, path string) error {
+	defer os.Remove(path)
+	e.mu.Lock()
+	cli := e.cli
+	e.mu.Unlock()
+	if cli == nil || cli.Store.ID == nil {
+		return errors.New("not linked")
+	}
+	to, err := types.ParseJID(chatJID)
+	if err != nil || notAChat(chatJID) {
+		return ErrBroadcast
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	track, err := opus.ParseWebM(data)
+	if err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), "voice-*.ogg")
+	if err != nil {
+		return err
+	}
+	err = track.WriteOgg(f)
+	f.Close()
+	if err != nil {
+		os.Remove(f.Name())
+		return err
+	}
+	st, _ := os.Stat(f.Name())
+	sum, err := fileSHA256(f.Name())
+	if err != nil {
+		os.Remove(f.Name())
+		return err
+	}
+	o := &outgoing{path: f.Name(), kind: "ptt", mime: "audio/ogg; codecs=opus", name: "voice.ogg",
+		secs: int(track.Duration() + 0.5), sha256: sum, size: st.Size()}
+	return e.sendOutgoing(ctx, cli, to, chatJID, o, "")
+}
+
+func (e *Engine) sendOutgoing(ctx context.Context, cli *whatsmeow.Client, to types.JID, chatJID string, o *outgoing, caption string) error {
 
 	// keep a copy in the media cache, named like downloaded files, so the
 	// message shows from disk at once
@@ -239,7 +288,7 @@ func (e *Engine) SendFile(ctx context.Context, chatJID, path, name, caption stri
 		ID: cli.GenerateMessageID(), ChatJID: chatJID, SenderJID: cli.Store.ID.ToNonAD().String(),
 		FromMe: true, TS: time.Now().Unix(), Kind: o.kind, Text: caption, Status: model.StatusPending,
 	}
-	info := MediaInfo{Mime: o.mime, W: o.w, H: o.h, Size: uint64(o.size), Thumb: thumbURL(o.thumb)}
+	info := MediaInfo{Mime: o.mime, W: o.w, H: o.h, Secs: o.secs, Size: uint64(o.size), Thumb: thumbURL(o.thumb)}
 	if o.kind == "document" {
 		info.Name = o.name
 	}
@@ -257,7 +306,7 @@ func (e *Engine) SendFile(ctx context.Context, chatJID, path, name, caption stri
 	}
 	mediaType := map[string]whatsmeow.MediaType{
 		"image": whatsmeow.MediaImage, "video": whatsmeow.MediaVideo,
-		"audio": whatsmeow.MediaAudio, "document": whatsmeow.MediaDocument,
+		"audio": whatsmeow.MediaAudio, "ptt": whatsmeow.MediaAudio, "document": whatsmeow.MediaDocument,
 	}[o.kind]
 	f, err := os.Open(o.path)
 	if err != nil {
@@ -280,8 +329,8 @@ func (e *Engine) SendFile(ctx context.Context, chatJID, path, name, caption stri
 		msg.VideoMessage = &waE2E.VideoMessage{Caption: optional(caption), Mimetype: proto.String(o.mime),
 			URL: &up.URL, DirectPath: &up.DirectPath, MediaKey: up.MediaKey, FileEncSHA256: up.FileEncSHA256,
 			FileSHA256: up.FileSHA256, FileLength: proto.Uint64(up.FileLength)}
-	case "audio":
-		msg.AudioMessage = &waE2E.AudioMessage{Mimetype: proto.String(o.mime),
+	case "audio", "ptt":
+		msg.AudioMessage = &waE2E.AudioMessage{Mimetype: proto.String(o.mime), PTT: proto.Bool(o.kind == "ptt"), Seconds: proto.Uint32(uint32(o.secs)),
 			URL: &up.URL, DirectPath: &up.DirectPath, MediaKey: up.MediaKey, FileEncSHA256: up.FileEncSHA256,
 			FileSHA256: up.FileSHA256, FileLength: proto.Uint64(up.FileLength)}
 	default:

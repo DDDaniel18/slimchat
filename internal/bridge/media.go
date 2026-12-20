@@ -126,7 +126,12 @@ func UploadHandler(eng Engine, tmpDir string, sink *UISink) http.Handler {
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 			defer cancel()
-			if err := eng.SendFile(ctx, chat, f.Name(), name, caption); err != nil {
+			send := func() error { return eng.SendFile(ctx, chat, f.Name(), name, caption) }
+			if q.Get("voice") == "1" {
+				name = "voice note"
+				send = func() error { return eng.SendVoice(ctx, chat, f.Name()) }
+			}
+			if err := send(); err != nil {
 				log.Printf("bridge: send file: %v", err)
 				if sink != nil {
 					sink.Emit("toast", map[string]string{"text": "Could not send " + name + ": " + err.Error()})

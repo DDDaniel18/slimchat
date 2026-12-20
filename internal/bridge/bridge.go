@@ -32,6 +32,7 @@ type Engine interface {
 	Vote(ctx context.Context, chat, pollID string, options []string) error
 	LocationURL(chat, id string) (string, error)
 	SendFile(ctx context.Context, chat, path, name, caption string) error
+	SendVoice(ctx context.Context, chat, path string) error
 }
 
 // Evaler runs JS in the page (shell.Shell); it does nothing while hidden.

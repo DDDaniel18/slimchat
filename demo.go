@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"slimchat/internal/model"
+	"slimchat/internal/opus"
 	"slimchat/internal/store"
 )
 
@@ -111,12 +112,42 @@ func (d *demoEngine) SendFile(_ context.Context, chat, path, name, caption strin
 	return nil
 }
 
+// SendVoice converts the recording like the real engine and shows it.
+func (d *demoEngine) SendVoice(_ context.Context, chat, path string) error {
+	defer os.Remove(path)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	tr, err := opus.ParseWebM(data)
+	if err != nil {
+		return err
+	}
+	dir := filepath.Join(os.TempDir(), "slimchat-demo-media")
+	os.MkdirAll(dir, 0o755)
+	id := fmt.Sprint("up", time.Now().UnixNano())
+	f, err := os.Create(filepath.Join(dir, id))
+	if err != nil {
+		return err
+	}
+	tr.WriteOgg(f)
+	f.Close()
+	m := model.Message{ID: id, ChatJID: chat, FromMe: true, TS: time.Now().Unix(), Kind: "ptt",
+		Status: model.StatusSent, Extra: fmt.Sprintf(`{"mime":"audio/ogg; codecs=opus","secs":%d}`, int(tr.Duration()+0.5))}
+	d.st.UpsertMessage(m)
+	d.emitMsg(chat, id)
+	return nil
+}
+
 // MediaFile serves generated sample files: a picture for photos and
 // stickers, a beep for voice notes.
 func (d *demoEngine) MediaFile(_ context.Context, chat, id string) (string, string, error) {
 	dir := filepath.Join(os.TempDir(), "slimchat-demo-media")
 	os.MkdirAll(dir, 0o755)
 	if strings.HasPrefix(id, "up") {
+		if m, err := d.st.Message(chat, id); err == nil && m.Kind == "ptt" {
+			return filepath.Join(dir, id), "audio/ogg; codecs=opus", nil
+		}
 		return filepath.Join(dir, id), "application/octet-stream", nil
 	}
 	switch id {
