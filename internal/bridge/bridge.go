@@ -250,6 +250,11 @@ func (a *API) ChatAction(chat, action string) error {
 	return a.background("chat", func(c context.Context) error { return a.eng.ChatAction(c, chat, action) })
 }
 
+// Search finds up to 50 messages in a chat containing q, newest first.
+func (a *API) Search(chat, q string) ([]model.Message, error) {
+	return a.st.SearchMessages(chat, q, 50)
+}
+
 func (a *API) Pair() error {
 	go func() {
 		if err := a.eng.Pair(context.Background()); err != nil {
@@ -285,6 +290,7 @@ func (a *API) Binds() map[string]any {
 		"api_ChatInfo":     a.ChatInfo,
 		"api_DeleteForMe":  a.DeleteForMe,
 		"api_ChatAction":   a.ChatAction,
+		"api_Search":       a.Search,
 		"api_Typing":       a.Typing,
 		"api_OpenLocation": a.OpenLocation,
 	}

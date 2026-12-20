@@ -1,6 +1,7 @@
 package store
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -242,5 +243,26 @@ func TestDeleteMessage(t *testing.T) {
 	}
 	if _, err := s.Message("c", "1"); err == nil {
 		t.Fatal("message still there")
+	}
+}
+
+func TestSearchMessages(t *testing.T) {
+	s := open(t)
+	for i, txt := range []string{"נפגש מחר בשמונה", "Pizza tonight?", "100% sure", "pizza again", "other"} {
+		s.UpsertMessage(model.Message{ChatJID: "c", ID: fmt.Sprint(i), TS: int64(i + 1), Kind: "text", Text: txt})
+	}
+	s.UpsertMessage(model.Message{ChatJID: "d", ID: "x", TS: 9, Kind: "text", Text: "pizza elsewhere"})
+	got, _ := s.SearchMessages("c", "PIZZA", 10)
+	if len(got) != 2 || got[0].Text != "pizza again" {
+		t.Fatalf("pizza: %+v", got)
+	}
+	if got, _ := s.SearchMessages("c", "מחר", 10); len(got) != 1 {
+		t.Fatalf("hebrew: %+v", got)
+	}
+	if got, _ := s.SearchMessages("c", "%", 10); len(got) != 1 || got[0].Text != "100% sure" {
+		t.Fatalf("percent is literal: %+v", got)
+	}
+	if got, _ := s.SearchMessages("c", "  ", 10); len(got) != 0 {
+		t.Fatal("blank query")
 	}
 }

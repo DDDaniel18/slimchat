@@ -219,7 +219,7 @@ box.addEventListener('scroll', () => {
 });
 
 async function openChat(jid) {
-  if (state.open !== jid) { cancelCompose(); stopRecording(false); if (myTyping.chat) stopMyTyping(); }
+  if (state.open !== jid) { closeFind(); cancelCompose(); stopRecording(false); if (myTyping.chat) stopMyTyping(); }
   state.open = jid;
   state.msgs = [];
   state.heights = [];
@@ -341,7 +341,13 @@ function closeViewer() {
 $('viewer').addEventListener('click', closeViewer);
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('viewer').hidden) closeViewer(); });
 
-function jumpTo(id) {
+// jumpTo scrolls to a message, loading older pages (up to ~40) to reach it.
+async function jumpTo(id) {
+  const jid = state.open;
+  for (let n = 0; n < 40 && !state.msgs.some(m => m.id === id) && !state.noMoreOlder; n++) {
+    await loadOlder();
+    if (state.open !== jid) return;
+  }
   const i = state.msgs.findIndex(m => m.id === id);
   if (i < 0) { showToast('That message is further back in the chat'); return; }
   state.pinned = false;
@@ -541,6 +547,54 @@ input.addEventListener('paste', e => {
   if (!files.length) return;
   e.preventDefault();
   sendFiles(files);
+});
+
+// ---------- search in chat ----------
+
+let findTimer = 0;
+function openFind() {
+  if (!state.open) return;
+  $('find').hidden = false;
+  $('find-input').focus();
+  $('find-input').select();
+}
+function closeFind() { $('find').hidden = true; $('find-results').replaceChildren(); $('find-input').value = ''; }
+
+async function runFind() {
+  const q = $('find-input').value.trim();
+  const jid = state.open;
+  if (!q) { $('find-results').replaceChildren(); return; }
+  const found = await window.api_Search(jid, q) || [];
+  if (state.open !== jid || $('find-input').value.trim() !== q) return;
+  const now = Date.now();
+  const rows = found.map(m => {
+    const r = document.createElement('div');
+    r.className = 'find-row';
+    const meta = document.createElement('div');
+    meta.className = 'find-meta';
+    meta.textContent = `${m.fromMe ? 'You' : (m.senderName || names(m.sender) || '')} · ${formatTime(m.ts, now)}`;
+    const t = document.createElement('div');
+    t.className = 'find-text';
+    t.dir = 'auto';
+    t.textContent = m.text;
+    r.append(meta, t);
+    r.onclick = () => { closeFind(); jumpTo(m.id); };
+    return r;
+  });
+  if (!rows.length) {
+    const none = document.createElement('div');
+    none.className = 'find-meta find-row';
+    none.textContent = 'No messages found';
+    rows.push(none);
+  }
+  $('find-results').replaceChildren(...rows);
+}
+
+$('find-input').addEventListener('input', () => { clearTimeout(findTimer); findTimer = setTimeout(runFind, 200); });
+$('find-input').addEventListener('keydown', e => { if (e.key === 'Escape') closeFind(); });
+$('search-btn').addEventListener('click', e => { e.stopPropagation(); if ($('find').hidden) openFind(); else closeFind(); });
+document.addEventListener('keydown', e => {
+  if (e.ctrlKey && e.key.toLowerCase() === 'f') { e.preventDefault(); openFind(); }
 });
 
 // ---------- info screen (contact / group) ----------

@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"slimchat/internal/model"
 
@@ -126,6 +127,32 @@ func (s *Store) ListChats(limit int) ([]model.Chat, error) {
 // MessagesBefore returns up to limit messages older than the message
 // (beforeTS, beforeID), oldest first. beforeTS 0 means the latest page. The ID
 // breaks ties between messages sent in the same second.
+// SearchMessages finds messages in a chat whose text contains q (case
+// insensitive for Latin letters), newest first.
+func (s *Store) SearchMessages(chatJID, q string, limit int) ([]model.Message, error) {
+	q = strings.TrimSpace(q)
+	if q == "" {
+		return nil, nil
+	}
+	esc := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(q)
+	rows, err := s.db.Query(`SELECT id, sender_jid, sender_name, from_me, ts, kind, text
+		FROM messages WHERE chat_jid = ? AND revoked = 0 AND kind != 'unsupported' AND text LIKE ? ESCAPE '\'
+		ORDER BY ts DESC, rowid DESC LIMIT ?`, chatJID, "%"+esc+"%", limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []model.Message
+	for rows.Next() {
+		m := model.Message{ChatJID: chatJID}
+		if err := rows.Scan(&m.ID, &m.SenderJID, &m.SenderName, &m.FromMe, &m.TS, &m.Kind, &m.Text); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) MessagesBefore(chatJID string, beforeTS int64, beforeID string, limit int) ([]model.Message, error) {
 	if beforeTS == 0 {
 		beforeTS = 1<<63 - 1

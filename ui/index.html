@@ -23,7 +23,8 @@
     <div id="chat-list"></div>
   </aside>
   <section id="conversation">
-    <header id="conv-header" title="Contact or group info"><div id="conv-avatar"></div><div class="conv-title"><div id="conv-name" dir="auto"></div><div id="conv-sub"></div></div></header>
+    <header id="conv-header" title="Contact or group info"><div id="conv-avatar"></div><div class="conv-title"><div id="conv-name" dir="auto"></div><div id="conv-sub"></div></div><button id="search-btn" type="button" title="Search in chat (Ctrl+F)">🔍</button></header>
+    <div id="find" hidden><input id="find-input" type="search" placeholder="Search in this chat" dir="auto" autocomplete="off"><div id="find-results"></div></div>
     <div id="messages"><div id="pad-top"></div><div id="rows"></div><div id="pad-bottom"></div></div>
     <div id="compose-bar" hidden><div class="bar-body"><div id="bar-label"></div><div id="bar-text" dir="auto"></div></div><button id="bar-close" type="button" title="Cancel">✕</button></div>
     <form id="composer" hidden>
