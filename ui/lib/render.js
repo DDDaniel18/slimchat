@@ -36,7 +36,13 @@ export function renderChatRow(doc, chat, now) {
              el(doc, 'span', 'time', chat.lastTS ? formatTime(chat.lastTS, now) : ''));
   const bottom = el(doc, 'div', 'row-bottom');
   bottom.append(el(doc, 'div', 'preview', chat.lastPreview || '', true));
-  if (chat.unread > 0) bottom.append(el(doc, 'span', 'badge', String(chat.unread)));
+  if (chat.muted) bottom.append(el(doc, 'span', 'icon-muted', '🔇'));
+  if (chat.pinned) bottom.append(el(doc, 'span', 'icon-pinned', '📌'));
+  if (chat.unread > 0) {
+    const b = el(doc, 'span', 'badge', String(chat.unread));
+    if (chat.muted) b.classList.add('quiet');
+    bottom.append(b);
+  }
   row.append(top, bottom);
   return row;
 }

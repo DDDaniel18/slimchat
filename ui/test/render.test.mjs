@@ -177,3 +177,10 @@ test('location and contact', () => {
   assert.equal(ct.find('contact-name').textContent, 'Yossi');
   assert.equal(ct.find('contact-phone').textContent, '+972 50');
 });
+
+test('chat row: pinned and muted marks, grey badge when muted', () => {
+  const row = renderChatRow(fakeDoc, { jid: 'c', name: 'x', lastTS: 0, unread: 3, pinned: true, muted: true }, Date.now());
+  assert.ok(row.find('icon-pinned'));
+  assert.ok(row.find('icon-muted'));
+  assert.ok(row.find('badge').classList.contains('quiet'));
+});
