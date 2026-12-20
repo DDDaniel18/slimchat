@@ -181,3 +181,40 @@ func TestConvertLocationContactPoll(t *testing.T) {
 		t.Fatalf("previews %q %q %q", Preview(poll), Preview(loc), Preview(ct))
 	}
 }
+
+func TestMoreMessageTypes(t *testing.T) {
+	text := func(msg *waE2E.Message) model.Message {
+		var m model.Message
+		fillContent(&m, msg)
+		return m
+	}
+	ptv := text(&waE2E.Message{PtvMessage: &waE2E.VideoMessage{Seconds: proto.Uint32(7)}})
+	if ptv.Kind != "video" {
+		t.Errorf("round video: %+v", ptv)
+	}
+	cases := map[string]*waE2E.Message{
+		"📅 Dinner\nat 8":            {EventMessage: &waE2E.EventMessage{Name: proto.String("Dinner"), Description: proto.String("at 8")}},
+		"👥 Group invite: Friends":   {GroupInviteMessage: &waE2E.GroupInviteMessage{GroupName: proto.String("Friends")}},
+		"Pick one":                  {ButtonsMessage: &waE2E.ButtonsMessage{ContentText: proto.String("Pick one")}},
+		"Yes":                       {ButtonsResponseMessage: &waE2E.ButtonsResponseMessage{Response: &waE2E.ButtonsResponseMessage_SelectedDisplayText{SelectedDisplayText: "Yes"}}},
+		"Menu":                      {ListMessage: &waE2E.ListMessage{Description: proto.String("Menu")}},
+		"Pizza":                     {ListResponseMessage: &waE2E.ListResponseMessage{Title: proto.String("Pizza")}},
+		"📞 Scheduled call: Standup": {ScheduledCallCreationMessage: &waE2E.ScheduledCallCreationMessage{Title: proto.String("Standup")}},
+	}
+	for want, msg := range cases {
+		if m := text(msg); m.Kind != "text" || m.Text != want {
+			t.Errorf("want %q got %+v", want, m)
+		}
+	}
+	for name, msg := range map[string]*waE2E.Message{
+		"pin":    {PinInChatMessage: &waE2E.PinInChatMessage{}},
+		"keep":   {KeepInChatMessage: &waE2E.KeepInChatMessage{}},
+		"album":  {AlbumMessage: &waE2E.AlbumMessage{}},
+		"event":  {EncEventResponseMessage: &waE2E.EncEventResponseMessage{}},
+		"secret": {SecretEncryptedMessage: &waE2E.SecretEncryptedMessage{}},
+	} {
+		if displayable(msg) {
+			t.Errorf("%s should not be a row", name)
+		}
+	}
+}

@@ -52,4 +52,7 @@ var migrations = []string{
 		ts       INTEGER NOT NULL,
 		PRIMARY KEY (chat_jid, poll_id, voter)
 	);`,
+	// placeholders for bookkeeping messages (pins, keep-in-chat...) that are
+	// now skipped instead of shown
+	`DELETE FROM messages WHERE kind = 'unsupported' AND text = '[message]';`,
 }

@@ -187,6 +187,7 @@ func fillRich(m *model.Message, msg *waE2E.Message) bool {
 
 // downloadable returns the media part of a stored Media blob.
 func downloadable(msg *waE2E.Message) whatsmeow.DownloadableMessage {
+	msg = normalize(msg)
 	switch {
 	case msg.GetImageMessage() != nil:
 		return msg.GetImageMessage()
@@ -266,6 +267,14 @@ func displayable(msg *waE2E.Message) bool {
 	if msg == nil || msg.ReactionMessage != nil || msg.ProtocolMessage != nil || msg.PollUpdateMessage != nil {
 		return false
 	}
+	// bookkeeping that WhatsApp itself never shows as a bubble
+	if msg.PinInChatMessage != nil || msg.KeepInChatMessage != nil || msg.AlbumMessage != nil ||
+		msg.EncEventResponseMessage != nil || msg.SecretEncryptedMessage != nil || msg.MessageHistoryBundle != nil ||
+		msg.MessageHistoryNotice != nil || msg.PlaceholderMessage != nil || msg.StickerSyncRmrMessage != nil ||
+		msg.EncCommentMessage != nil || msg.PollAddOptionMessage != nil || msg.GroupRootKeyShare != nil ||
+		msg.RootSecretDistributeMessage != nil || msg.Call != nil || msg.Chat != nil {
+		return false
+	}
 	// A bare group key share carries no content of its own.
 	if msg.SenderKeyDistributionMessage != nil {
 		var probe model.Message
@@ -275,7 +284,84 @@ func displayable(msg *waE2E.Message) bool {
 	return true
 }
 
+// normalize maps message variants onto the kinds we render: round video
+// notes and "instant" media are ordinary videos and photos.
+func normalize(msg *waE2E.Message) *waE2E.Message {
+	if msg.VideoMessage == nil && (msg.PtvMessage != nil || msg.InstantVideoMessage != nil) {
+		c := proto.Clone(msg).(*waE2E.Message)
+		c.VideoMessage = c.PtvMessage
+		if c.VideoMessage == nil {
+			c.VideoMessage = c.InstantVideoMessage
+		}
+		c.PtvMessage, c.InstantVideoMessage = nil, nil
+		return c
+	}
+	if msg.ImageMessage == nil && msg.InstantImageMessage != nil {
+		c := proto.Clone(msg).(*waE2E.Message)
+		c.ImageMessage, c.InstantImageMessage = c.InstantImageMessage, nil
+		return c
+	}
+	return msg
+}
+
+// textOf renders the text-like message kinds (events, invites, business
+// buttons and lists) as plain text.
+func textOf(msg *waE2E.Message) (string, *waE2E.ContextInfo, bool) {
+	join := func(a, b string) string {
+		if a != "" && b != "" {
+			return a + "\n" + b
+		}
+		return a + b
+	}
+	switch {
+	case msg.EventMessage != nil:
+		x := msg.EventMessage
+		return join("📅 "+x.GetName(), x.GetDescription()), x.GetContextInfo(), true
+	case msg.GroupInviteMessage != nil:
+		x := msg.GroupInviteMessage
+		return join("👥 Group invite: "+x.GetGroupName(), x.GetCaption()), x.GetContextInfo(), true
+	case msg.ButtonsMessage != nil:
+		x := msg.ButtonsMessage
+		return x.GetContentText(), x.GetContextInfo(), x.GetContentText() != ""
+	case msg.ButtonsResponseMessage != nil:
+		x := msg.ButtonsResponseMessage
+		return x.GetSelectedDisplayText(), x.GetContextInfo(), x.GetSelectedDisplayText() != ""
+	case msg.TemplateButtonReplyMessage != nil:
+		x := msg.TemplateButtonReplyMessage
+		return x.GetSelectedDisplayText(), x.GetContextInfo(), x.GetSelectedDisplayText() != ""
+	case msg.ListMessage != nil:
+		x := msg.ListMessage
+		return join(x.GetTitle(), x.GetDescription()), x.GetContextInfo(), x.GetTitle()+x.GetDescription() != ""
+	case msg.ListResponseMessage != nil:
+		x := msg.ListResponseMessage
+		return x.GetTitle(), x.GetContextInfo(), x.GetTitle() != ""
+	case msg.TemplateMessage != nil:
+		h := msg.TemplateMessage.GetHydratedTemplate()
+		return h.GetHydratedContentText(), msg.TemplateMessage.GetContextInfo(), h.GetHydratedContentText() != ""
+	case msg.InteractiveMessage != nil:
+		t := msg.InteractiveMessage.GetBody().GetText()
+		return t, msg.InteractiveMessage.GetContextInfo(), t != ""
+	case msg.InteractiveResponseMessage != nil:
+		t := msg.InteractiveResponseMessage.GetBody().GetText()
+		return t, msg.InteractiveResponseMessage.GetContextInfo(), t != ""
+	case msg.ScheduledCallCreationMessage != nil:
+		return "📞 Scheduled call: " + msg.ScheduledCallCreationMessage.GetTitle(), nil, true
+	case msg.CallLogMesssage != nil:
+		if msg.CallLogMesssage.GetIsVideo() {
+			return "📹 Video call", nil, true
+		}
+		return "📞 Voice call", nil, true
+	case msg.RequestPhoneNumberMessage != nil:
+		return "📞 Asked for your phone number", nil, true
+	case msg.ProductMessage != nil:
+		p := msg.ProductMessage.GetProduct()
+		return join("🛍 "+p.GetTitle(), p.GetDescription()), msg.ProductMessage.GetContextInfo(), true
+	}
+	return "", nil, false
+}
+
 func fillContent(m *model.Message, msg *waE2E.Message) {
+	msg = normalize(msg)
 	m.Kind = "text"
 	if t := msg.GetConversation(); t != "" {
 		m.Text = t
@@ -287,6 +373,11 @@ func fillContent(m *model.Message, msg *waE2E.Message) {
 		return
 	}
 	if fillMedia(m, msg) || fillRich(m, msg) {
+		return
+	}
+	if t, ctx, ok := textOf(msg); ok {
+		m.Text = t
+		setContext(m, ctx)
 		return
 	}
 	m.Kind = "unsupported"
