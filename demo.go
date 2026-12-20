@@ -36,7 +36,10 @@ func (d *demoEngine) MarkRead(_ context.Context, chat string) error {
 }
 func (d *demoEngine) SendText(_ context.Context, chat, text, quoted string) (model.Message, error) {
 	m := model.Message{ID: fmt.Sprint(time.Now().UnixNano()), ChatJID: chat, FromMe: true,
-		TS: time.Now().Unix(), Kind: "text", Text: text, Status: model.StatusSent}
+		TS: time.Now().Unix(), Kind: "text", Text: text, Status: model.StatusSent, QuotedID: quoted}
+	if q, err := d.st.Message(chat, quoted); quoted != "" && err == nil {
+		m.QuotedText, m.QuotedSender = q.Text, q.SenderJID
+	}
 	d.st.UpsertMessage(m)
 	d.st.BumpChat(chat, m.TS, text, false)
 	if c, err := d.st.Chat(chat); err == nil {
@@ -58,6 +61,27 @@ func (d *demoEngine) SendText(_ context.Context, chat, text, quoted string) (mod
 		d.sink.Emit("msg", r)
 	}()
 	return m, nil
+}
+
+func (d *demoEngine) emitMsg(chat, id string) {
+	if m, err := d.st.Message(chat, id); err == nil {
+		d.sink.Emit("msg", m)
+	}
+}
+func (d *demoEngine) React(_ context.Context, chat, id, emoji string) error {
+	d.st.SetReaction(chat, id, "me", emoji, true, time.Now().Unix())
+	d.emitMsg(chat, id)
+	return nil
+}
+func (d *demoEngine) Edit(_ context.Context, chat, id, text string) error {
+	d.st.EditMessage(chat, id, text)
+	d.emitMsg(chat, id)
+	return nil
+}
+func (d *demoEngine) Revoke(_ context.Context, chat, id string) error {
+	d.st.RevokeMessage(chat, id)
+	d.emitMsg(chat, id)
+	return nil
 }
 
 // MediaFile serves generated sample files: a picture for photos and

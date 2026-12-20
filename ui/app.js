@@ -10,7 +10,23 @@ const api = {
   state: () => window.api_State(),
   pair: () => window.api_Pair(),
   openMedia: (chat, id) => window.api_OpenMedia(chat, id),
+  react: (chat, id, emoji) => window.api_React(chat, id, emoji),
+  edit: (chat, id, text) => window.api_Edit(chat, id, text),
+  revoke: (chat, id) => window.api_Revoke(chat, id),
 };
+
+// names resolves a JID to a display name from what the page knows.
+function names(jid) {
+  if (!jid) return '';
+  const c = state.chats.get(jid);
+  if (c && c.name) return c.name;
+  for (const m of state.msgs) {
+    if (m.sender !== jid) continue;
+    if (m.fromMe) return 'You';
+    if (m.senderName) return m.senderName;
+  }
+  return '';
+}
 
 const mediaURL = m => `media?chat=${encodeURIComponent(m.chat)}&id=${encodeURIComponent(m.id)}`;
 
@@ -102,7 +118,7 @@ function renderRows() {
   const now = Date.now();
   const frag = document.createDocumentFragment();
   for (let i = start; i < end; i++) {
-    const el = renderMessage(document, state.msgs[i], { isGroup: chat.isGroup, now, mediaURL });
+    const el = renderMessage(document, state.msgs[i], { isGroup: chat.isGroup, now, mediaURL, names });
     el.dataset.index = i;
     frag.appendChild(el);
   }
@@ -155,6 +171,7 @@ box.addEventListener('scroll', () => {
 });
 
 async function openChat(jid) {
+  if (state.open !== jid) cancelCompose();
   state.open = jid;
   state.msgs = [];
   state.heights = [];
@@ -221,6 +238,7 @@ $('rows').addEventListener('click', e => {
   switch (target.dataset.action) {
     case 'view': openViewer(mediaURL(m)); break;
     case 'open': api.openMedia(m.chat, m.id); break;
+    case 'jump': jumpTo(target.dataset.target); break;
     case 'play': {
       const v = document.createElement('video');
       v.controls = true;
@@ -252,6 +270,103 @@ function closeViewer() {
 $('viewer').addEventListener('click', closeViewer);
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('viewer').hidden) closeViewer(); });
 
+function jumpTo(id) {
+  const i = state.msgs.findIndex(m => m.id === id);
+  if (i < 0) { showToast('That message is further back in the chat'); return; }
+  state.pinned = false;
+  box.scrollTop = sumRange(state.heights, 0, i) + $('pad-top').offsetTop - 40;
+  renderRows();
+  requestAnimationFrame(() => {
+    const row = $('rows').querySelector(`.msg[data-id="${CSS.escape(id)}"]`);
+    if (row) { row.classList.add('flash'); setTimeout(() => row.classList.remove('flash'), 1200); }
+  });
+}
+
+// ---------- message menu (right click) ----------
+
+const QUICK = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
+const EDIT_WINDOW = 15 * 60;
+
+function closeMenu() { $('menu').hidden = true; $('menu').replaceChildren(); }
+
+function openMenu(m, x, y) {
+  const menu = $('menu');
+  const items = [];
+  const mineNow = (m.reactions || []).find(r => r.fromMe);
+  if (!m.revoked) {
+    const row = document.createElement('div');
+    row.className = 'menu-emojis';
+    for (const e of QUICK) {
+      const b = document.createElement('button');
+      b.textContent = e;
+      if (mineNow && mineNow.emoji === e) b.className = 'mine';
+      b.onclick = () => { closeMenu(); api.react(m.chat, m.id, mineNow && mineNow.emoji === e ? '' : e); };
+      row.append(b);
+    }
+    items.push(row);
+    items.push(['Reply', () => startReply(m)]);
+    if (m.text) items.push(['Copy', () => navigator.clipboard.writeText(m.text)]);
+    if (['image', 'video', 'document', 'audio', 'ptt'].includes(m.kind)) items.push(['Open file', () => api.openMedia(m.chat, m.id)]);
+    if (m.fromMe && m.kind === 'text' && Date.now() / 1000 - m.ts < EDIT_WINDOW) items.push(['Edit', () => startEdit(m)]);
+    if (m.fromMe) items.push(['Delete for everyone', () => { if (confirm('Delete this message for everyone?')) api.revoke(m.chat, m.id); }]);
+  }
+  if (!items.length) return;
+  menu.replaceChildren(...items.map(it => {
+    if (!Array.isArray(it)) return it;
+    const b = document.createElement('button');
+    b.className = 'menu-item';
+    b.textContent = it[0];
+    b.onclick = () => { closeMenu(); it[1](); };
+    return b;
+  }));
+  menu.hidden = false;
+  const r = menu.getBoundingClientRect();
+  menu.style.left = Math.min(x, innerWidth - r.width - 8) + 'px';
+  menu.style.top = Math.min(y, innerHeight - r.height - 8) + 'px';
+}
+
+$('rows').addEventListener('contextmenu', e => {
+  const m = msgOf(e.target);
+  if (!m) return;
+  e.preventDefault();
+  openMenu(m, e.clientX, e.clientY);
+});
+document.addEventListener('mousedown', e => { if (!$('menu').hidden && !$('menu').contains(e.target)) closeMenu(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { closeMenu(); cancelCompose(); } });
+box.addEventListener('scroll', closeMenu, { passive: true });
+
+// reply / edit bar above the composer
+const compose = { replyTo: null, editing: null };
+
+function setBar(label, text) {
+  $('bar-label').textContent = label;
+  $('bar-text').textContent = text;
+  $('compose-bar').hidden = false;
+  input.focus();
+}
+function startReply(m) {
+  compose.editing = null;
+  compose.replyTo = m;
+  setBar('Replying to ' + (m.fromMe ? 'You' : (m.senderName || names(m.sender) || '')), m.text || previewOf(m));
+}
+function startEdit(m) {
+  compose.replyTo = null;
+  compose.editing = m;
+  input.value = m.text;
+  autoGrow();
+  setBar('Editing', m.text);
+}
+function cancelCompose() {
+  if (compose.editing) { input.value = ''; autoGrow(); }
+  compose.replyTo = compose.editing = null;
+  $('compose-bar').hidden = true;
+}
+$('bar-close').addEventListener('click', cancelCompose);
+
+function previewOf(m) {
+  return { image: '📷 Photo', video: '🎥 Video', ptt: '🎤 Voice message', audio: '🎵 Audio', sticker: 'Sticker', document: '📄 File' }[m.kind] || '';
+}
+
 // ---------- composer ----------
 
 const input = $('input');
@@ -270,12 +385,16 @@ $('composer').addEventListener('submit', async e => {
   e.preventDefault();
   const text = input.value;
   if (!text.trim() || !state.open) return;
+  const { replyTo, editing } = compose;
   input.value = '';
   autoGrow();
+  compose.replyTo = compose.editing = null;
+  $('compose-bar').hidden = true;
   try {
+    if (editing) { await api.edit(editing.chat, editing.id, text); return; }
     // returns at once; the message arrives as a "msg" event (pending), then
     // "status" events (sent / read, or -1 = not sent)
-    await api.send(state.open, text, '');
+    await api.send(state.open, text, replyTo ? replyTo.id : '');
   } catch (err) {
     input.value = text; // give the text back so nothing is lost
     autoGrow();

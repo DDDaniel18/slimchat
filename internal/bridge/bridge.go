@@ -25,6 +25,9 @@ type Engine interface {
 	Pair(ctx context.Context) error
 	Paired() bool
 	MediaFile(ctx context.Context, chat, id string) (path, mimeType string, err error)
+	React(ctx context.Context, chat, id, emoji string) error
+	Edit(ctx context.Context, chat, id, text string) error
+	Revoke(ctx context.Context, chat, id string) error
 }
 
 // Evaler runs JS in the page (shell.Shell); it does nothing while hidden.
@@ -127,6 +130,34 @@ func (a *API) MarkRead(chat string) error {
 	return nil
 }
 
+// background runs a network action off the UI thread; a failure shows a toast.
+func (a *API) background(what string, f func(context.Context) error) error {
+	go func() {
+		c, cancel := ctx()
+		defer cancel()
+		if err := f(c); err != nil {
+			log.Printf("bridge: %s: %v", what, err)
+			a.sink.Emit("toast", map[string]string{"text": "Could not " + what + ": " + err.Error()})
+		}
+	}()
+	return nil
+}
+
+func (a *API) React(chat, id, emoji string) error {
+	return a.background("react", func(c context.Context) error { return a.eng.React(c, chat, id, emoji) })
+}
+
+func (a *API) Edit(chat, id, text string) error {
+	if strings.TrimSpace(text) == "" {
+		return errors.New("empty message")
+	}
+	return a.background("edit", func(c context.Context) error { return a.eng.Edit(c, chat, id, text) })
+}
+
+func (a *API) Revoke(chat, id string) error {
+	return a.background("delete", func(c context.Context) error { return a.eng.Revoke(c, chat, id) })
+}
+
 func (a *API) Pair() error {
 	go func() {
 		if err := a.eng.Pair(context.Background()); err != nil {
@@ -152,5 +183,8 @@ func (a *API) Binds() map[string]any {
 		"api_State":        a.State,
 		"api_Pair":         a.Pair,
 		"api_OpenMedia":    a.OpenMedia,
+		"api_React":        a.React,
+		"api_Edit":         a.Edit,
+		"api_Revoke":       a.Revoke,
 	}
 }

@@ -32,10 +32,21 @@ type Message struct {
 	Kind       string `json:"kind"` // "text", "unsupported" (M1); M2/M3 add more
 	Text       string `json:"text"` // body, or a placeholder like "[sticker]"
 	QuotedID   string `json:"quotedId"`
-	Forwarded  bool   `json:"forwarded"`
-	Edited     bool   `json:"edited"`
-	Revoked    bool   `json:"revoked"`
-	Status     int    `json:"status"`
-	Extra      string `json:"extra"` // kind-specific JSON (media/poll/location...)
-	Media      []byte `json:"-"`     // media sub-message (protobuf), for downloading
+	// QuotedSender/QuotedText: who and what the reply quotes, as sent with it
+	// (the quoted message itself may be older than what is stored).
+	QuotedSender string     `json:"quotedSender,omitempty"`
+	QuotedText   string     `json:"quotedText,omitempty"`
+	Reactions    []Reaction `json:"reactions,omitempty"`
+	Forwarded    bool       `json:"forwarded"`
+	Edited       bool       `json:"edited"`
+	Revoked      bool       `json:"revoked"`
+	Status       int        `json:"status"`
+	Extra        string     `json:"extra"` // kind-specific JSON (media/poll/location...)
+	Media        []byte     `json:"-"`     // media sub-message (protobuf), for downloading
+}
+
+type Reaction struct {
+	Sender string `json:"sender"`
+	Emoji  string `json:"emoji"`
+	FromMe bool   `json:"fromMe"`
 }

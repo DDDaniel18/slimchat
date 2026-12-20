@@ -124,3 +124,32 @@ test('document: name and size, opens on click', () => {
   assert.equal(el.find('doc-name').dir, 'auto');
   assert.equal(el.find('doc-size').textContent, '47 KB');
 });
+
+test('quoted reply shows who and what', () => {
+  const el = renderMessage(fakeDoc, { ...base, quotedId: 'Q1', quotedSender: 'x@s.whatsapp.net', quotedText: '📷 נוף' },
+    { names: j => j === 'x@s.whatsapp.net' ? 'Dana' : '' });
+  const q = el.find('quote');
+  assert.equal(q.dataset.action, 'jump');
+  assert.equal(q.dataset.target, 'Q1');
+  assert.equal(el.find('quote-name').textContent, 'Dana');
+  assert.equal(el.find('quote-text').textContent, '📷 נוף');
+  assert.equal(el.find('quote-text').dir, 'auto');
+});
+
+test('reactions are grouped with counts, mine highlighted', () => {
+  const el = renderMessage(fakeDoc, { ...base, reactions: [
+    { sender: 'a', emoji: '👍' }, { sender: 'b', emoji: '👍' }, { sender: 'me', emoji: '❤️', fromMe: true }] }, {});
+  const chips = el.find('reactions').children;
+  assert.equal(chips.length, 2);
+  assert.equal(chips[0].textContent, '👍 2');
+  assert.equal(chips[1].textContent, '❤️');
+  assert.ok(chips[1].classList.contains('mine'));
+});
+
+test('deleted and edited messages', () => {
+  const del = renderMessage(fakeDoc, { ...base, revoked: true, text: '', kind: 'image' }, {});
+  assert.equal(del.find('text').textContent, '🚫 This message was deleted');
+  assert.equal(del.find('media-image'), undefined);
+  const ed = renderMessage(fakeDoc, { ...base, edited: true }, {});
+  assert.equal(ed.find('edited').textContent, 'edited');
+});

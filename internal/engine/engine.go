@@ -237,8 +237,11 @@ func (e *Engine) handleEvent(evt any) {
 		if notAChat(v.Info.Chat.String()) {
 			return // Status updates and broadcast lists are not chats (spec non-goal)
 		}
+		if e.applyModifier(v) {
+			return
+		}
 		if v.IsEdit || !displayable(v.Message) {
-			return // edits, reactions, deletes, poll votes: M3
+			return // poll votes and other modifiers not handled yet
 		}
 		m := FromMessageEvent(v)
 		m.ChatJID = e.chatKey(v.Info.Chat)
@@ -568,12 +571,15 @@ func (e *Engine) SendText(ctx context.Context, chatJID, text, quotedID string) (
 		return model.Message{}, err
 	}
 	msg := &waE2E.Message{Conversation: proto.String(text)}
+	var quotedSender, quotedText string
 	if quotedID != "" {
 		if q, err := e.st.Message(chatJID, quotedID); err == nil {
+			quotedText = Preview(q)
 			participant := q.SenderJID
 			if q.FromMe {
 				participant = cli.Store.ID.ToNonAD().String()
 			}
+			quotedSender = participant
 			msg = &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{
 				Text: proto.String(text),
 				ContextInfo: &waE2E.ContextInfo{
@@ -587,7 +593,7 @@ func (e *Engine) SendText(ctx context.Context, chatJID, text, quotedID string) (
 	m := model.Message{
 		ID: cli.GenerateMessageID(), ChatJID: chatJID, SenderJID: cli.Store.ID.ToNonAD().String(),
 		FromMe: true, TS: time.Now().Unix(), Kind: "text", Text: text, QuotedID: quotedID,
-		Status: model.StatusPending,
+		QuotedSender: quotedSender, QuotedText: quotedText, Status: model.StatusPending,
 	}
 	if msg.ExtendedTextMessage == nil {
 		m.QuotedID = ""
@@ -653,4 +659,76 @@ func (e *Engine) MarkRead(ctx context.Context, chatJID string) error {
 	}
 	e.emitChat(chatJID)
 	return nil
+}
+
+// applyModifier handles messages that change another message: reactions,
+// edits and deletes. It reports whether v was one.
+func (e *Engine) applyModifier(v *events.Message) bool {
+	chat := e.chatKey(v.Info.Chat)
+	sender := v.Info.Sender.ToNonAD().String()
+	if r := v.Message.GetReactionMessage(); r != nil {
+		e.setReaction(chat, r.GetKey().GetID(), sender, r.GetText(), v.Info.IsFromMe, v.Info.Timestamp.Unix())
+		return true
+	}
+	if v.Message.GetEncReactionMessage() != nil {
+		e.mu.Lock()
+		cli := e.cli
+		e.mu.Unlock()
+		if cli != nil {
+			if r, err := cli.DecryptReaction(context.Background(), v); err == nil {
+				e.setReaction(chat, v.Message.GetEncReactionMessage().GetTargetMessageKey().GetID(), sender, r.GetText(), v.Info.IsFromMe, v.Info.Timestamp.Unix())
+			}
+		}
+		return true
+	}
+	pm := v.Message.GetProtocolMessage()
+	if pm == nil {
+		return false
+	}
+	id := pm.GetKey().GetID()
+	switch pm.GetType() {
+	case waE2E.ProtocolMessage_REVOKE:
+		if err := e.st.RevokeMessage(chat, id); err != nil {
+			log.Printf("engine: revoke: %v", err)
+		}
+	case waE2E.ProtocolMessage_MESSAGE_EDIT:
+		var nm model.Message
+		fillContent(&nm, pm.GetEditedMessage())
+		if err := e.st.EditMessage(chat, id, nm.Text); err != nil {
+			log.Printf("engine: edit: %v", err)
+		}
+	default:
+		return true // key shares, history notices, app-state keys...
+	}
+	e.emitUpdated(chat, id)
+	e.refreshPreview(chat)
+	return true
+}
+
+func (e *Engine) setReaction(chat, id, sender, emoji string, fromMe bool, ts int64) {
+	if fromMe {
+		sender = "me"
+	}
+	if err := e.st.SetReaction(chat, id, sender, emoji, fromMe, ts); err != nil {
+		log.Printf("engine: reaction: %v", err)
+		return
+	}
+	e.emitUpdated(chat, id)
+}
+
+// emitUpdated re-sends a stored message so an open chat redraws it.
+func (e *Engine) emitUpdated(chat, id string) {
+	if m, err := e.st.Message(chat, id); err == nil {
+		e.sink.Emit("msg", m)
+	}
+}
+
+// refreshPreview recomputes a chat's preview from its latest message.
+func (e *Engine) refreshPreview(chat string) {
+	last, err := e.st.MessagesBefore(chat, 0, "", 1)
+	if err != nil || len(last) == 0 {
+		return
+	}
+	e.st.SetPreview(chat, Preview(last[0]))
+	e.emitChat(chat)
 }

@@ -63,11 +63,11 @@ func (s *Store) migrate() error {
 // while keeping the higher status. inserted reports whether the row is new.
 func (s *Store) UpsertMessage(m model.Message) (inserted bool, err error) {
 	res, err := s.db.Exec(`INSERT INTO messages
-		(chat_jid, id, sender_jid, sender_name, from_me, ts, kind, text, quoted_id, forwarded, edited, revoked, status, extra, media)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+		(chat_jid, id, sender_jid, sender_name, from_me, ts, kind, text, quoted_id, forwarded, edited, revoked, status, extra, media, quoted_sender, quoted_text)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT (chat_jid, id) DO NOTHING`,
 		m.ChatJID, m.ID, m.SenderJID, m.SenderName, m.FromMe, m.TS, m.Kind, m.Text,
-		m.QuotedID, m.Forwarded, m.Edited, m.Revoked, m.Status, m.Extra, m.Media)
+		m.QuotedID, m.Forwarded, m.Edited, m.Revoked, m.Status, m.Extra, m.Media, m.QuotedSender, m.QuotedText)
 	if err != nil {
 		return false, err
 	}
@@ -130,7 +130,7 @@ func (s *Store) MessagesBefore(chatJID string, beforeTS int64, beforeID string, 
 		beforeTS = 1<<63 - 1
 	}
 	rows, err := s.db.Query(`SELECT chat_jid, id, sender_jid, sender_name, from_me, ts, kind, text,
-			quoted_id, forwarded, edited, revoked, status, extra
+			quoted_id, forwarded, edited, revoked, status, extra, quoted_sender, quoted_text
 		FROM messages WHERE chat_jid = ? AND (ts < ? OR (ts = ? AND rowid < COALESCE(
 			(SELECT rowid FROM messages WHERE chat_jid = ? AND id = ?), -1)))
 		ORDER BY ts DESC, rowid DESC LIMIT ?`,
@@ -143,13 +143,17 @@ func (s *Store) MessagesBefore(chatJID string, beforeTS int64, beforeID string, 
 	for rows.Next() {
 		var m model.Message
 		if err := rows.Scan(&m.ChatJID, &m.ID, &m.SenderJID, &m.SenderName, &m.FromMe, &m.TS, &m.Kind,
-			&m.Text, &m.QuotedID, &m.Forwarded, &m.Edited, &m.Revoked, &m.Status, &m.Extra); err != nil {
+			&m.Text, &m.QuotedID, &m.Forwarded, &m.Edited, &m.Revoked, &m.Status, &m.Extra,
+			&m.QuotedSender, &m.QuotedText); err != nil {
 			return nil, err
 		}
 		out = append(out, m)
 	}
 	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
 		out[i], out[j] = out[j], out[i]
+	}
+	if err := s.attachReactions(chatJID, out); err != nil {
+		return nil, err
 	}
 	return out, rows.Err()
 }
@@ -194,10 +198,14 @@ func (s *Store) SetUnread(jid string, n int) error {
 func (s *Store) Message(chatJID, id string) (model.Message, error) {
 	var m model.Message
 	err := s.db.QueryRow(`SELECT chat_jid, id, sender_jid, sender_name, from_me, ts, kind, text,
-			quoted_id, forwarded, edited, revoked, status, extra
+			quoted_id, forwarded, edited, revoked, status, extra, quoted_sender, quoted_text
 		FROM messages WHERE chat_jid = ? AND id = ?`, chatJID, id).Scan(&m.ChatJID, &m.ID, &m.SenderJID,
 		&m.SenderName, &m.FromMe, &m.TS, &m.Kind, &m.Text, &m.QuotedID, &m.Forwarded, &m.Edited,
-		&m.Revoked, &m.Status, &m.Extra)
+		&m.Revoked, &m.Status, &m.Extra, &m.QuotedSender, &m.QuotedText)
+	if err != nil {
+		return m, err
+	}
+	m.Reactions, err = s.reactions(chatJID, id)
 	return m, err
 }
 
@@ -247,4 +255,80 @@ func (s *Store) MediaBlob(chatJID, id string) ([]byte, error) {
 	var b []byte
 	err := s.db.QueryRow(`SELECT media FROM messages WHERE chat_jid = ? AND id = ?`, chatJID, id).Scan(&b)
 	return b, err
+}
+
+// SetReaction records sender's reaction to a message; emoji "" removes it.
+func (s *Store) SetReaction(chatJID, msgID, sender, emoji string, fromMe bool, ts int64) error {
+	if emoji == "" {
+		_, err := s.db.Exec(`DELETE FROM reactions WHERE chat_jid = ? AND msg_id = ? AND sender_jid = ?`, chatJID, msgID, sender)
+		return err
+	}
+	_, err := s.db.Exec(`INSERT INTO reactions (chat_jid, msg_id, sender_jid, emoji, ts, from_me) VALUES (?,?,?,?,?,?)
+		ON CONFLICT (chat_jid, msg_id, sender_jid) DO UPDATE SET emoji = excluded.emoji, ts = excluded.ts, from_me = excluded.from_me`,
+		chatJID, msgID, sender, emoji, ts, fromMe)
+	return err
+}
+
+func (s *Store) reactions(chatJID, msgID string) ([]model.Reaction, error) {
+	rows, err := s.db.Query(`SELECT sender_jid, emoji, from_me FROM reactions WHERE chat_jid = ? AND msg_id = ? ORDER BY ts`, chatJID, msgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []model.Reaction
+	for rows.Next() {
+		var r model.Reaction
+		if err := rows.Scan(&r.Sender, &r.Emoji, &r.FromMe); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// attachReactions fills Reactions for a page of messages with one query.
+func (s *Store) attachReactions(chatJID string, msgs []model.Message) error {
+	if len(msgs) == 0 {
+		return nil
+	}
+	idx := make(map[string]int, len(msgs))
+	for i, m := range msgs {
+		idx[m.ID] = i
+	}
+	rows, err := s.db.Query(`SELECT msg_id, sender_jid, emoji, from_me FROM reactions
+		WHERE chat_jid = ? AND msg_id IN (SELECT id FROM messages WHERE chat_jid = ? AND ts >= ? AND ts <= ?) ORDER BY ts`,
+		chatJID, chatJID, msgs[0].TS, msgs[len(msgs)-1].TS)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var r model.Reaction
+		if err := rows.Scan(&id, &r.Sender, &r.Emoji, &r.FromMe); err != nil {
+			return err
+		}
+		if i, ok := idx[id]; ok {
+			msgs[i].Reactions = append(msgs[i].Reactions, r)
+		}
+	}
+	return rows.Err()
+}
+
+// EditMessage replaces a message's text and flags it edited.
+func (s *Store) EditMessage(chatJID, id, text string) error {
+	_, err := s.db.Exec(`UPDATE messages SET text = ?, edited = 1 WHERE chat_jid = ? AND id = ? AND revoked = 0`, text, chatJID, id)
+	return err
+}
+
+// RevokeMessage marks a message deleted for everyone and drops its content.
+func (s *Store) RevokeMessage(chatJID, id string) error {
+	_, err := s.db.Exec(`UPDATE messages SET revoked = 1, text = '', extra = '', media = NULL WHERE chat_jid = ? AND id = ?`, chatJID, id)
+	return err
+}
+
+// SetPreview sets a chat's one-line preview without touching time or unread.
+func (s *Store) SetPreview(jid, preview string) error {
+	_, err := s.db.Exec(`UPDATE chats SET last_preview = ? WHERE jid = ?`, preview, jid)
+	return err
 }

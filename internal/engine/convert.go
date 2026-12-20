@@ -84,9 +84,17 @@ func fillMedia(m *model.Message, msg *waE2E.Message) bool {
 }
 
 func setContext(m *model.Message, ci *waE2E.ContextInfo) {
-	if ci != nil {
-		m.QuotedID = ci.GetStanzaID()
-		m.Forwarded = ci.GetIsForwarded()
+	if ci == nil {
+		return
+	}
+	m.QuotedID = ci.GetStanzaID()
+	m.Forwarded = ci.GetIsForwarded()
+	if q := ci.GetQuotedMessage(); q != nil && m.QuotedID != "" {
+		var qm model.Message
+		fillContent(&qm, q)
+		qm.Media, qm.QuotedID = nil, ""
+		m.QuotedText = Preview(qm)
+		m.QuotedSender = ci.GetParticipant()
 	}
 }
 

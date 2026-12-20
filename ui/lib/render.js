@@ -130,10 +130,43 @@ function renderMedia(doc, msg, x, mediaURL) {
   }
 }
 
-export function renderMessage(doc, msg, { isGroup = false, now = Date.now(), mediaURL = () => '' } = {}) {
+function renderReactions(doc, reactions) {
+  const counts = new Map();
+  const mine = new Set();
+  for (const r of reactions) {
+    counts.set(r.emoji, (counts.get(r.emoji) || 0) + 1);
+    if (r.fromMe) mine.add(r.emoji);
+  }
+  const box = el(doc, 'div', 'reactions');
+  for (const [emoji, n] of counts) {
+    const chip = el(doc, 'span', 'reaction', n > 1 ? `${emoji} ${n}` : emoji);
+    if (mine.has(emoji)) chip.classList.add('mine');
+    box.append(chip);
+  }
+  return box;
+}
+
+export function renderMessage(doc, msg, { isGroup = false, now = Date.now(), mediaURL = () => '', names = () => '' } = {}) {
   const box = el(doc, 'div', 'msg ' + (msg.fromMe ? 'out' : 'in'));
   box.dataset.id = msg.id;
   if (isGroup && !msg.fromMe) box.append(el(doc, 'div', 'sender', msg.senderName || msg.sender.split('@')[0], true));
+  if (msg.revoked) {
+    box.append(el(doc, 'div', 'text placeholder', '🚫 This message was deleted'));
+    const meta = el(doc, 'div', 'meta');
+    meta.append(el(doc, 'span', 'time', formatTime(msg.ts, now)));
+    box.append(meta);
+    return box;
+  }
+  if (msg.quotedId && msg.quotedText) {
+    const q = el(doc, 'div', 'quote');
+    q.dataset.action = 'jump';
+    q.dataset.target = msg.quotedId;
+    const who = names(msg.quotedSender) || (msg.quotedSender ? msg.quotedSender.split('@')[0] : '');
+    if (who) q.append(el(doc, 'div', 'quote-name', who, true));
+    q.append(el(doc, 'div', 'quote-text', msg.quotedText, true));
+    box.append(q);
+  }
+  if (msg.forwarded) box.append(el(doc, 'div', 'forwarded', '↪ Forwarded'));
   if (MEDIA_KINDS.has(msg.kind)) {
     if (msg.kind === 'sticker') box.classList.add('bare');
     box.append(renderMedia(doc, msg, extraOf(msg), mediaURL));
@@ -144,11 +177,13 @@ export function renderMessage(doc, msg, { isGroup = false, now = Date.now(), med
     box.append(text);
   }
   const meta = el(doc, 'div', 'meta');
+  if (msg.edited) meta.append(el(doc, 'span', 'edited', 'edited'));
   meta.append(el(doc, 'span', 'time', formatTime(msg.ts, now)));
   if (msg.fromMe) {
     const [cls, mark] = TICKS[msg.status] || ['tick-pending', '🕓'];
     meta.append(el(doc, 'span', 'tick ' + cls, mark));
   }
   box.append(meta);
+  if (msg.reactions && msg.reactions.length) box.append(renderReactions(doc, msg.reactions));
   return box;
 }

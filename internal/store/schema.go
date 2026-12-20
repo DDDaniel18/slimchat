@@ -40,4 +40,7 @@ var migrations = []string{
 		PRIMARY KEY (chat_jid, msg_id, sender_jid)
 	);`,
 	`ALTER TABLE messages ADD COLUMN media BLOB;`,
+	`ALTER TABLE messages ADD COLUMN quoted_sender TEXT NOT NULL DEFAULT '';
+	ALTER TABLE messages ADD COLUMN quoted_text TEXT NOT NULL DEFAULT '';
+	ALTER TABLE reactions ADD COLUMN from_me INTEGER NOT NULL DEFAULT 0;`,
 }

@@ -427,3 +427,84 @@ func TestChannelsAndBotsIgnored(t *testing.T) {
 		t.Fatalf("after purge chats=%+v", chats)
 	}
 }
+
+func protoEvt(chat, sender types.JID, pm *waE2E.ProtocolMessage) *events.Message {
+	return evt(chat, sender, &waE2E.Message{ProtocolMessage: pm})
+}
+
+func TestReactionsAddChangeRemove(t *testing.T) {
+	e, st, sink := newTestEngine(t)
+	e.handleEvent(textEvt("m1", 100))
+	react := func(sender types.JID, emoji string) {
+		ev := evt(alice, sender, &waE2E.Message{ReactionMessage: &waE2E.ReactionMessage{
+			Key:  &waCommon.MessageKey{RemoteJID: proto.String(alice.String()), ID: proto.String("m1")},
+			Text: proto.String(emoji),
+		}})
+		ev.Info.ID = "r-" + emoji
+		e.handleEvent(ev)
+	}
+	react(alice, "👍")
+	react(bob, "❤️")
+	react(alice, "😂") // alice changes hers
+	got, _ := st.MessagesBefore(alice.String(), 0, "", 10)
+	if len(got) != 1 || len(got[0].Reactions) != 2 {
+		t.Fatalf("reactions %+v", got)
+	}
+	react(bob, "") // bob removes his
+	got, _ = st.MessagesBefore(alice.String(), 0, "", 10)
+	if len(got[0].Reactions) != 1 || got[0].Reactions[0].Emoji != "😂" {
+		t.Fatalf("after removal %+v", got[0].Reactions)
+	}
+	if sink.count("msg") < 4 {
+		t.Fatalf("reaction changes must re-emit the message: %v", sink.events)
+	}
+	if c, _ := st.Chat(alice.String()); c.Unread != 1 {
+		t.Fatalf("reactions must not count as unread: %d", c.Unread)
+	}
+}
+
+func TestEditAndRevoke(t *testing.T) {
+	e, st, _ := newTestEngine(t)
+	e.handleEvent(textEvt("m1", 100))
+	e.handleEvent(textEvt("m2", 101))
+	key := func(id string) *waCommon.MessageKey {
+		return &waCommon.MessageKey{RemoteJID: proto.String(alice.String()), ID: proto.String(id)}
+	}
+	edit := protoEvt(alice, alice, &waE2E.ProtocolMessage{
+		Type: waE2E.ProtocolMessage_MESSAGE_EDIT.Enum(), Key: key("m1"),
+		EditedMessage: &waE2E.Message{Conversation: proto.String("fixed")},
+	})
+	edit.Info.ID = "e1"
+	e.handleEvent(edit)
+	rev := protoEvt(alice, alice, &waE2E.ProtocolMessage{Type: waE2E.ProtocolMessage_REVOKE.Enum(), Key: key("m2")})
+	rev.Info.ID = "e2"
+	e.handleEvent(rev)
+
+	m1, _ := st.Message(alice.String(), "m1")
+	m2, _ := st.Message(alice.String(), "m2")
+	if m1.Text != "fixed" || !m1.Edited {
+		t.Fatalf("edit: %+v", m1)
+	}
+	if !m2.Revoked || m2.Text != "" {
+		t.Fatalf("revoke: %+v", m2)
+	}
+	if c, _ := st.Chat(alice.String()); c.LastPreview != "message deleted" {
+		t.Fatalf("preview after deleting the last message: %q", c.LastPreview)
+	}
+	// someone else cannot delete alice's message in a 1:1 chat... but admins
+	// can in groups, so the engine trusts the server and applies any revoke.
+}
+
+func TestQuotedSnippetStored(t *testing.T) {
+	e, st, _ := newTestEngine(t)
+	ev := evt(group, bob, &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{
+		Text: proto.String("answer"),
+		ContextInfo: &waE2E.ContextInfo{StanzaID: proto.String("Q1"), Participant: proto.String(alice.String()),
+			QuotedMessage: &waE2E.Message{ImageMessage: &waE2E.ImageMessage{Caption: proto.String("נוף")}}},
+	}})
+	e.handleEvent(ev)
+	m, _ := st.Message(group.String(), "M1")
+	if m.QuotedID != "Q1" || m.QuotedSender != alice.String() || m.QuotedText != "📷 נוף" {
+		t.Fatalf("quote %+v", m)
+	}
+}
