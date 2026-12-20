@@ -92,6 +92,7 @@ func (f *fakeEngine) Avatar(ctx context.Context, jid string, big bool) (string, 
 func (f *fakeEngine) ChatInfo(ctx context.Context, jid string) (model.Info, error) {
 	return model.Info{JID: jid}, nil
 }
+func (f *fakeEngine) DeleteForMe(ctx context.Context, chat, id string) error { return nil }
 func (f *fakeEngine) MediaFile(ctx context.Context, chat, id string) (string, string, error) {
 	if f.media == "" || id != "m1" {
 		return "", "", errors.New("no media")

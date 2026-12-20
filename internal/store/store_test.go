@@ -232,3 +232,15 @@ func TestMediaBlobStoredSeparately(t *testing.T) {
 		t.Fatalf("pages must not carry media blobs: %+v", page)
 	}
 }
+
+func TestDeleteMessage(t *testing.T) {
+	s := open(t)
+	s.UpsertMessage(model.Message{ChatJID: "c", ID: "1", TS: 1, Kind: "text", Text: "a"})
+	s.SetReaction("c", "1", "x", "👍", false, 2)
+	if err := s.DeleteMessage("c", "1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Message("c", "1"); err == nil {
+		t.Fatal("message still there")
+	}
+}

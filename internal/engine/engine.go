@@ -311,6 +311,8 @@ func (e *Engine) handleEvent(evt any) {
 			seen = v.LastSeen.Unix()
 		}
 		e.sink.Emit("presence", map[string]any{"jid": e.chatKey(v.From), "online": !v.Unavailable, "lastSeen": seen})
+	case *events.DeleteForMe: // deleted for me on another device
+		e.removeMessage(e.chatKey(v.ChatJID), v.MessageID)
 	case *events.Pin:
 		jid := e.chatKey(v.JID)
 		if err := e.st.SetPinned(jid, v.Action.GetPinned()); err == nil {

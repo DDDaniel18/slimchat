@@ -209,6 +209,14 @@ func (d *demoEngine) ChatInfo(_ context.Context, jid string) (model.Info, error)
 	return in, nil
 }
 
+func (d *demoEngine) DeleteForMe(_ context.Context, chat, id string) error {
+	if err := d.st.DeleteMessage(chat, id); err != nil {
+		return err
+	}
+	d.sink.Emit("removed", map[string]any{"chat": chat, "id": id})
+	return nil
+}
+
 // MediaFile serves generated sample files: a picture for photos and
 // stickers, a beep for voice notes.
 func (d *demoEngine) MediaFile(_ context.Context, chat, id string) (string, string, error) {

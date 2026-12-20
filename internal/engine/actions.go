@@ -5,11 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go.mau.fi/whatsmeow/appstate"
+	"go.mau.fi/whatsmeow/proto/waSyncAction"
+	"google.golang.org/protobuf/proto"
+	"log"
 	"time"
 
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/types"
-	"google.golang.org/protobuf/proto"
 
 	"go.mau.fi/whatsmeow/proto/waE2E"
 
@@ -264,4 +267,54 @@ func (e *Engine) Forward(ctx context.Context, fromChat, id, toChat string) error
 	e.st.SetStatus(toChat, m.ID, model.StatusSent)
 	e.sink.Emit("status", map[string]any{"chat": toChat, "id": m.ID, "status": model.StatusSent})
 	return nil
+}
+
+// DeleteForMe removes a message from this computer and asks my other devices
+// to do the same (best effort: the local delete happens either way).
+func (e *Engine) DeleteForMe(ctx context.Context, chat, id string) error {
+	to, sender, fromMe, ts, err := e.target(chat, id)
+	if err != nil {
+		return err
+	}
+	e.removeMessage(chat, id)
+	e.mu.Lock()
+	cli := e.cli
+	e.mu.Unlock()
+	if cli == nil {
+		return nil
+	}
+	if err := cli.SendAppState(ctx, deleteForMePatch(to, sender, id, fromMe, ts)); err != nil {
+		log.Printf("engine: delete for me sync: %v", err)
+	}
+	return nil
+}
+
+func deleteForMePatch(chat, sender types.JID, id string, fromMe bool, ts int64) appstate.PatchInfo {
+	isFromMe, senderJID := "0", sender.ToNonAD().String()
+	if fromMe {
+		isFromMe = "1"
+	}
+	if fromMe || chat.Server != types.GroupServer {
+		senderJID = "0"
+	}
+	return appstate.PatchInfo{
+		Type: appstate.WAPatchRegularHigh,
+		Mutations: []appstate.MutationInfo{{
+			Index:   []string{appstate.IndexDeleteMessageForMe, chat.String(), id, isFromMe, senderJID},
+			Version: 3,
+			Value: &waSyncAction.SyncActionValue{DeleteMessageForMeAction: &waSyncAction.DeleteMessageForMeAction{
+				DeleteMedia: proto.Bool(true), MessageTimestamp: proto.Int64(ts),
+			}},
+		}},
+	}
+}
+
+// removeMessage deletes a message locally and tells the page.
+func (e *Engine) removeMessage(chat, id string) {
+	if err := e.st.DeleteMessage(chat, id); err != nil {
+		log.Printf("engine: delete message: %v", err)
+		return
+	}
+	e.sink.Emit("removed", map[string]any{"chat": chat, "id": id})
+	e.refreshPreview(chat)
 }

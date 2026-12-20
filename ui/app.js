@@ -92,15 +92,28 @@ function renderChatList() {
   const list = $('chat-list');
   const now = Date.now();
   const frag = document.createDocumentFragment();
+  let shown = 0;
   for (const c of sortedChats()) {
     if (c.archived) continue;
     if (q && !displayName(c).toLowerCase().includes(q)) continue;
+    if (++shown > listLimit) break; // more rows come as the list scrolls
     const row = renderChatRow(document, c, now, typingLabel(c.jid, c.isGroup), avatarURL);
     if (c.jid === state.open) row.classList.add('selected');
     frag.appendChild(row);
   }
   list.replaceChildren(frag);
 }
+
+// Only the top of the chat list is built; scrolling near the end grows it.
+// Keeps the page (and the profile pictures it holds) small.
+let listLimit = 40;
+$('chat-list').addEventListener('scroll', () => {
+  const l = $('chat-list');
+  if (l.scrollTop + l.clientHeight > l.scrollHeight - 200 && l.children.length >= listLimit) {
+    listLimit += 40;
+    renderChatList();
+  }
+}, { passive: true });
 
 $('search').addEventListener('input', renderChatList);
 $('chat-list').addEventListener('click', e => {
@@ -254,6 +267,7 @@ $('rows').addEventListener('click', e => {
     case 'map': api.openLocation(m.chat, m.id); break;
     case 'url': window.api_OpenURL(target.dataset.url); break;
     case 'profile': openInfo(target.dataset.jid); break;
+    case 'more': { const r = target.getBoundingClientRect(); openMenu(m, r.left, r.bottom + 2); break; }
     case 'vote': {
       let max = 0;
       try { max = JSON.parse(m.extra).max || 0; } catch {}
@@ -316,6 +330,7 @@ function jumpTo(id) {
 
 const QUICK = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
 const EDIT_WINDOW = 15 * 60;
+const REVOKE_WINDOW = 60 * 60 * 60; // WhatsApp allows about two and a half days
 
 function closeMenu() { $('menu').hidden = true; $('menu').replaceChildren(); }
 
@@ -339,8 +354,9 @@ function openMenu(m, x, y) {
     if (m.text) items.push(['Copy', () => navigator.clipboard.writeText(m.text)]);
     if (['image', 'video', 'document', 'audio', 'ptt'].includes(m.kind)) items.push(['Open file', () => api.openMedia(m.chat, m.id)]);
     if (m.fromMe && m.kind === 'text' && Date.now() / 1000 - m.ts < EDIT_WINDOW) items.push(['Edit', () => startEdit(m)]);
-    if (m.fromMe) items.push(['Delete for everyone', () => { if (confirm('Delete this message for everyone?')) api.revoke(m.chat, m.id); }]);
+    if (m.fromMe && Date.now() / 1000 - m.ts < REVOKE_WINDOW) items.push(['Delete for everyone', () => { if (confirm('Delete this message for everyone?')) api.revoke(m.chat, m.id); }]);
   }
+  items.push(['Delete for me', () => { if (confirm('Delete this message for you?')) window.api_DeleteForMe(m.chat, m.id); }]);
   if (!items.length) return;
   menu.replaceChildren(...items.map(it => {
     if (!Array.isArray(it)) return it;
@@ -789,6 +805,11 @@ const handlers = {
     if (p.chat !== state.open) return;
     const m = state.msgs.find(x => x.id === p.id);
     if (m && m.status !== p.status) { m.status = p.status; renderRows(); }
+  },
+  removed: p => {
+    if (p.chat !== state.open) return;
+    const i = state.msgs.findIndex(x => x.id === p.id);
+    if (i >= 0) { state.msgs.splice(i, 1); state.heights.splice(i, 1); renderRows(); }
   },
   toast: p => showToast(p.text),
   info: p => { if (p.jid === infoFor) renderInfo({ ...p, name: p.name || infoName }, false); },

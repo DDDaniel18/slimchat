@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"go.mau.fi/whatsmeow/types"
 	"os"
 	"strings"
 	"sync"
@@ -85,5 +86,21 @@ func TestForwardContent(t *testing.T) {
 		if _, err := forwardContent(c.m, c.blob); err != ErrCannotForward {
 			t.Errorf("%+v: err %v", c.m, err)
 		}
+	}
+}
+
+func TestDeleteForMePatch(t *testing.T) {
+	g := types.NewJID("123", types.GroupServer)
+	who := types.NewJID("972500000002", types.DefaultUserServer)
+	p := deleteForMePatch(g, who, "ID1", false, 99)
+	idx := p.Mutations[0].Index
+	if strings.Join(idx, ",") != "deleteMessageForMe,123@g.us,ID1,0,972500000002@s.whatsapp.net" {
+		t.Fatalf("index %v", idx)
+	}
+	if p.Mutations[0].Value.GetDeleteMessageForMeAction().GetMessageTimestamp() != 99 {
+		t.Fatal("timestamp")
+	}
+	if mine := deleteForMePatch(g, who, "ID1", true, 1).Mutations[0].Index; mine[3] != "1" || mine[4] != "0" {
+		t.Fatalf("own %v", mine)
 	}
 }

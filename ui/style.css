@@ -183,3 +183,8 @@ body { font: 14px "Segoe UI", "Noto Sans Hebrew", sans-serif; background: var(--
 @media (max-width: 1150px) {
   #info { position: absolute; top: 0; right: 0; bottom: 0; z-index: 6; box-shadow: -4px 0 16px rgba(0,0,0,.3); }
 }
+.msg { position: relative; }
+.msg-more { position: absolute; top: 2px; right: 6px; z-index: 1; padding: 0 5px; border-radius: 50%; font-size: 15px; line-height: 18px;
+  color: var(--muted); background: inherit; cursor: pointer; opacity: 0; transition: opacity .1s; }
+.msg:hover .msg-more { opacity: 1; }
+.msg-more:hover { color: var(--text); }

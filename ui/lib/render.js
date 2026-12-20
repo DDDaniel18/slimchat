@@ -275,6 +275,10 @@ function renderReactions(doc, reactions) {
 export function renderMessage(doc, msg, { isGroup = false, now = Date.now(), mediaURL = () => '', names = () => '', avatarURL, showAvatar = false } = {}) {
   const box = el(doc, 'div', 'msg ' + (msg.fromMe ? 'out' : 'in'));
   box.dataset.id = msg.id;
+  const more = el(doc, 'span', 'msg-more', '˅');
+  more.dataset.action = 'more';
+  more.title = 'Menu';
+  box.append(more);
   if (isGroup && !msg.fromMe && avatarURL) {
     box.classList.add('grouped');
     if (showAvatar) box.append(renderAvatar(doc, msg.sender, msg.senderName || names(msg.sender), avatarURL(msg.sender), 30));

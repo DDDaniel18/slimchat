@@ -356,6 +356,25 @@ func (s *Store) EditMessage(chatJID, id, text string) error {
 }
 
 // RevokeMessage marks a message deleted for everyone and drops its content.
+// DeleteMessage removes a message and its reactions and votes.
+func (s *Store) DeleteMessage(chatJID, id string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, q := range []string{
+		`DELETE FROM messages WHERE chat_jid = ? AND id = ?`,
+		`DELETE FROM reactions WHERE chat_jid = ? AND msg_id = ?`,
+		`DELETE FROM poll_votes WHERE chat_jid = ? AND poll_id = ?`,
+	} {
+		if _, err := tx.Exec(q, chatJID, id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 func (s *Store) RevokeMessage(chatJID, id string) error {
 	_, err := s.db.Exec(`UPDATE messages SET revoked = 1, text = '', extra = '', media = NULL WHERE chat_jid = ? AND id = ?`, chatJID, id)
 	return err
