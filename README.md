@@ -62,6 +62,8 @@ go test ./...
 cd ui && node --test test/render.test.mjs test/vlist.test.mjs
 ```
 
+See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for how it is built and what is left.
+
 ## Data
 
 Everything stays on your PC in `%LOCALAPPDATA%\SlimChat`: the SQLite
