@@ -1,0 +1,53 @@
+# SlimChat
+
+A lightweight WhatsApp client for Windows: a small Go program that links to
+your account as a "linked device", with its UI drawn by the system WebView2
+(no bundled browser).
+
+> **Unofficial.** SlimChat is not affiliated with or endorsed by WhatsApp or
+> Meta. It uses the reverse-engineered multi-device protocol through
+> [whatsmeow](https://github.com/tulir/whatsmeow). Using unofficial clients is
+> against WhatsApp's terms and can get a number banned. Use at your own risk.
+
+## Goals
+
+- **Low memory.** The whole process tree (including `msedgewebview2.exe`)
+  stays under 150 MB with the window open. Closing the window to the tray
+  destroys the WebView, which leaves about 20 MB.
+- **Fast start.** Under a second to a usable chat list.
+- **Correct right-to-left text.** Hebrew, Arabic and mixed lines render
+  properly.
+
+## Features
+
+- Linking by QR code, a chat list with search, and paged history
+- Text messages, replies, reactions, edits and delete for everyone
+- Photos, stickers, videos, voice notes and files. Each file downloads the
+  first time you view it and is cached on disk.
+- Read state syncs with the phone
+- Light and dark theme that follows Windows
+
+## Build
+
+Requires Go 1.23+ on Windows 11. WebView2 is preinstalled. No C compiler is
+needed: SQLite is the pure-Go `modernc.org/sqlite`.
+
+```
+set CGO_ENABLED=0
+go build -ldflags "-s -w -H windowsgui" -o SlimChat.exe .
+```
+
+Run `SlimChat.exe --demo` to try the UI with sample chats, without linking
+an account.
+
+## Tests
+
+```
+go test ./...
+cd ui && node --test test/render.test.mjs test/vlist.test.mjs
+```
+
+## Data
+
+Everything stays on your PC in `%LOCALAPPDATA%\SlimChat`: the SQLite
+database, the downloaded media and the WebView profile.
