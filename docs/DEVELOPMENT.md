@@ -28,6 +28,10 @@ What keeps it light:
 - Expensive features that must keep running (calls, Status) are left out on
   purpose.
 
+Compared with WhatsApp Desktop on the same account, SlimChat uses about 13×
+less memory with the window open and about 21× less with it closed. See
+[COMPARISON.md](COMPARISON.md) for both tables.
+
 ## Layout
 
 | Path | What it is |

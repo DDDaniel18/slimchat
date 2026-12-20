@@ -20,6 +20,19 @@ your account as a "linked device", with its UI drawn by the system WebView2
 - **Correct right-to-left text.** Hebrew, Arabic and mixed lines render
   properly.
 
+## Compared with WhatsApp Desktop
+
+Measured on the same machine and account:
+
+| | WhatsApp Desktop | SlimChat |
+|---|---|---|
+| Memory, window open (idle) | 1,156 MB | 91 MB |
+| Memory, window closed | 421 MB | 20 MB |
+| Install size | 307 MB | 20 MB |
+| Window appears after | 2.4 s | 0.4 s |
+
+The full table, with features, is in [docs/COMPARISON.md](docs/COMPARISON.md).
+
 ## Features
 
 - Linking by QR code, a chat list with search, and paged history
